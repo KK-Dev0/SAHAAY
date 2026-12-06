@@ -30,6 +30,12 @@ export interface ServerConfig {
   grievanceContact: string;
 }
 
+function parsePositiveNumber(raw: string | undefined, fallback: number): number {
+  if (!raw || raw.trim() === '') return fallback;
+  const parsed = Number(raw.trim());
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
 export function loadServerConfig(): ServerConfig {
   const rawKey = process.env.GEMINI_API_KEY?.trim() ?? '';
   const modelFast = process.env.GEMINI_MODEL_FAST?.trim() || 'gemini-4-hydrogen';
@@ -38,17 +44,20 @@ export function loadServerConfig(): ServerConfig {
 
   validateConfiguredModelNames([modelFast, modelStrong]);
 
+  const sessionTtlMs = process.env.SESSION_TTL_MS?.trim()
+    ? parsePositiveNumber(process.env.SESSION_TTL_MS, 30 * 60 * 1000)
+    : parsePositiveNumber(process.env.SESSION_TTL_MINUTES, 30) * 60 * 1000;
+
   return {
-    port: Number(process.env.PORT || 3001),
+    port: parsePositiveNumber(process.env.PORT, 3001),
     geminiApiKey: rawKey.length > 0 ? rawKey : null,
     modelFast,
     modelStrong,
-    // Keep GROUNDING_AVAILABLE=false until Phase 3 / billing enabled.
-    groundingAvailable: false,
-    maxActiveSessions: Number(process.env.MAX_ACTIVE_SESSIONS || 100),
-    maxTotalRamMb: Number(process.env.MAX_TOTAL_RAM_MB || 256),
-    sessionTtlMs: Number(process.env.SESSION_TTL_MS || 30 * 60 * 1000),
-    maxRequestsPerMinute: Number(process.env.MAX_REQUESTS_PER_MINUTE || 30),
+    groundingAvailable: process.env.GROUNDING_AVAILABLE?.trim().toLowerCase() === 'true',
+    maxActiveSessions: parsePositiveNumber(process.env.MAX_ACTIVE_SESSIONS, 50),
+    maxTotalRamMb: parsePositiveNumber(process.env.MAX_TOTAL_RAM_MB, 128),
+    sessionTtlMs,
+    maxRequestsPerMinute: parsePositiveNumber(process.env.MAX_REQUESTS_PER_MINUTE, 30),
     maxAttachments: 6,
     maxImageBytes: 10 * 1024 * 1024,
     maxPdfBytes: 20 * 1024 * 1024,

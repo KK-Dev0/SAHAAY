@@ -3,7 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
+    "start": "node dist/server/index.js",
     "dev:server": "tsx src/server/index.ts",
     "dev:client": "vite",
     "build:client": "vite build",

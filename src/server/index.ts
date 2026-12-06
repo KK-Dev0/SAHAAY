@@ -13,6 +13,7 @@ import {
 
 async function start() {
   const config = loadServerConfig();
+  const host = process.env.HOST?.trim() || '0.0.0.0';
   let llmClient: LlmClient;
   let groundingClient: GroundingClient;
 
@@ -37,18 +38,34 @@ async function start() {
   }
 
   const { app, stop } = createApp({ config, llmClient, groundingClient });
-  const server = app.listen(config.port, '127.0.0.1', () => {
+  const server = app.listen(config.port, host, () => {
     console.log(
-      `SAHAAY server listening on http://127.0.0.1:${config.port} (llmMode=${llmClient.mode}, fast=${config.modelFast}, strong=${config.modelStrong}, groundingAvailable=${groundingClient.available})`
+      `SAHAAY server listening on http://${host}:${config.port} (llmMode=${llmClient.mode}, fast=${config.modelFast}, strong=${config.modelStrong}, groundingAvailable=${groundingClient.available})`
     );
   });
 
-  const shutdown = () => {
+  // Render reverse-proxy compatibility: keep-alive timeout above proxy idle window
+  server.keepAliveTimeout = 120_000;
+  server.headersTimeout = 125_000;
+
+  let shuttingDown = false;
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`SAHAAY shutting down gracefully (${signal})...`);
     stop();
-    server.close(() => process.exit(0));
+    const forceExitTimer = setTimeout(() => {
+      process.exit(0);
+    }, 10_000);
+    forceExitTimer.unref();
+    server.close(() => {
+      clearTimeout(forceExitTimer);
+      process.exit(0);
+    });
+    server.closeIdleConnections?.();
   };
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
 }
 
 start().catch((err) => {

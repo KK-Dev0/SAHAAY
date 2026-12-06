@@ -1,6 +1,7 @@
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as z from 'zod';
 import { CapabilitiesSchema, CaseSchema, type Evidence, type GroundingState } from '../shared/schemas.js';
 import type { KnownPiiEntities } from '../shared/piiScrubber.js';
@@ -58,6 +59,8 @@ export function createApp(options: {
       : new UnconfiguredGroundingClient());
   const redirectDeps = options.redirectDeps;
   const app = express();
+  // Trust Render / reverse-proxy X-Forwarded-* headers for accurate per-client rate limiting & HTTPS detection
+  app.set('trust proxy', 1);
   const casePiiMap = new Map<string, KnownPiiEntities>();
   const sessionPiiIds = new Map<string, string[]>();
   const clearSessionPii = (sid: string) => {
@@ -524,11 +527,19 @@ export function createApp(options: {
   });
 
   // Serve built Vite client when staticClientDir exists
+  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
+  const cwdClientDist = path.resolve(process.cwd(), 'dist', 'client');
+  const relativeClientDist = path.resolve(moduleDir, '..', 'client');
   const clientDist =
-    options.staticClientDir ?? path.resolve(process.cwd(), 'dist', 'client');
+    options.staticClientDir ??
+    (fs.existsSync(cwdClientDist) ? cwdClientDist : relativeClientDist);
   if (fs.existsSync(clientDist)) {
     app.use(express.static(clientDist));
-    app.get('/{*splat}', (_req, res, next) => {
+    app.get('/{*splat}', (req, res, next) => {
+      if (req.path.startsWith('/api/')) {
+        next();
+        return;
+      }
       const indexFile = path.join(clientDist, 'index.html');
       if (fs.existsSync(indexFile)) {
         res.sendFile(indexFile);
