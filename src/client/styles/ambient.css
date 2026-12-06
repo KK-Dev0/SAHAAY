@@ -1,0 +1,142 @@
+/* ============================================================================
+   SAHAAY Obsidian Atmospheric Depth, Particle Stage & Logo Loading Keyframes
+   ============================================================================ */
+
+.ambient-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background-color: #040507;
+}
+
+/* Ultra-subtle slow-drifting radial light mist behind the right-side orb */
+.ambient-mist {
+  position: absolute;
+  inset: -12%;
+  background:
+    radial-gradient(
+      ellipse 48% 52% at 76% 48%,
+      rgba(200, 225, 235, 0.038) 0%,
+      rgba(120, 178, 190, 0.016) 45%,
+      transparent 74%
+    ),
+    radial-gradient(
+      ellipse 38% 40% at 32% 18%,
+      rgba(195, 218, 228, 0.018) 0%,
+      transparent 70%
+    );
+  animation: mistDrift 38s ease-in-out infinite alternate;
+}
+
+.ambient-mist--paused {
+  animation-play-state: paused;
+}
+
+.particle-orb-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  display: block;
+}
+
+@keyframes mistDrift {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(-1.8%, 1.4%, 0) scale(1.03);
+    opacity: 1;
+  }
+}
+
+/* Healthcare & Emergency Calm Mode: static architectural obsidian depth, ZERO motion/canvas */
+.ambient-backdrop--calm {
+  background-color: #040507;
+  background-image: radial-gradient(
+    ellipse 68% 54% at 84% 18%,
+    rgba(28, 42, 52, 0.34) 0%,
+    rgba(12, 16, 22, 0.2) 48%,
+    rgba(4, 5, 7, 0) 80%
+  );
+}
+
+.ambient-backdrop--calm .ambient-mist {
+  display: none;
+}
+
+/* ============================================================================
+   Signature SAHAAY Logo Loading Sequence (Path-Draw, Specular Glint, Compass Ring)
+   ============================================================================ */
+
+@keyframes logoPathDraw {
+  0% {
+    stroke-dashoffset: 68;
+    opacity: 0.35;
+  }
+  55% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes logoSpecularGlint {
+  0% {
+    stroke-dashoffset: 68;
+    opacity: 0;
+  }
+  35% {
+    opacity: 0.95;
+  }
+  100% {
+    stroke-dashoffset: -68;
+    opacity: 0;
+  }
+}
+
+@keyframes logoCompassRing {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.14;
+  }
+  50% {
+    transform: scale(1.05);
+    opacity: 0.36;
+  }
+  100% {
+    transform: scale(0.95);
+    opacity: 0.14;
+  }
+}
+
+.brand-mark-svg--loading .brand-mark-path-draw {
+  stroke-dasharray: 68;
+  animation: logoPathDraw 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.brand-mark-svg--loading .brand-mark-glint {
+  stroke-dasharray: 16 54;
+  animation: logoSpecularGlint 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.brand-mark-svg--loading .brand-mark-ring {
+  transform-origin: 18px 18px;
+  animation: logoCompassRing 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-mist,
+  .brand-mark-svg--loading .brand-mark-path-draw,
+  .brand-mark-svg--loading .brand-mark-glint,
+  .brand-mark-svg--loading .brand-mark-ring {
+    animation: none !important;
+    transform: none !important;
+  }
+}
