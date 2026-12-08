@@ -183,6 +183,7 @@ const DESKTOP_AUDIT_SCRIPT = `(() => {
   const tablists = Array.from(document.querySelectorAll('[role="tablist"]'));
   if (tablists.length === 0) tablistViolations.push('No role="tablist" found');
   for (const tl of tablists) {
+    let tabStopCount = 0;
     for (const child of Array.from(tl.children)) {
       if (child.getAttribute('role') !== 'tab') {
         tablistViolations.push('Invalid child inside tablist: <' + child.tagName.toLowerCase() + '>');
@@ -193,6 +194,18 @@ const DESKTOP_AUDIT_SCRIPT = `(() => {
       } else if (child.getAttribute('aria-selected') === 'true' && !document.getElementById(controls)) {
         tablistViolations.push('Active tab controls missing panel #' + controls);
       }
+      const isSelected = child.getAttribute('aria-selected') === 'true';
+      const tabIdx = child.getAttribute('tabindex');
+      if (isSelected && tabIdx !== '0') {
+        tablistViolations.push('Active tab "' + (child.textContent || '').trim() + '" should have tabindex="0"');
+      }
+      if (!isSelected && tabIdx !== '-1') {
+        tablistViolations.push('Inactive tab "' + (child.textContent || '').trim() + '" should have tabindex="-1"');
+      }
+      if (tabIdx === '0') tabStopCount += 1;
+    }
+    if (tabStopCount !== 1) {
+      tablistViolations.push('Expected 1 roving tab stop (tabindex="0") in tablist, found ' + tabStopCount);
     }
   }
   const tabpanels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
@@ -359,6 +372,14 @@ async function main() {
   try {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text());
+    });
+    page.on('pageerror', (err) => {
+      pageErrors.push(String(err));
+    });
 
     // -------------------------------------------------------------------------
     // A. Load Start / Input & check reduced motion + keyboard focus rings
@@ -413,6 +434,26 @@ async function main() {
         break;
       }
     }
+
+    // Verify WAI-ARIA attachment menu keyboard open -> ArrowDown -> Escape focus restoration
+    const attachTriggerSelector = 'button[aria-controls="dock-attach-popover"]';
+    await page.focus(attachTriggerSelector);
+    await page.keyboard.press('ArrowDown');
+    await page.waitForSelector('#dock-attach-popover[role="menu"]');
+    await page.keyboard.press('ArrowDown');
+    const attachMenuNavOk = await page.evaluate(() => {
+      const items = Array.from(
+        document.querySelectorAll('#dock-attach-popover [role="menuitem"]')
+      );
+      return items.length >= 4 && document.activeElement === items[1];
+    });
+    await page.keyboard.press('Escape');
+    const attachMenuEscRestored = await page.evaluate((sel) => {
+      return (
+        document.querySelector('#dock-attach-popover') === null &&
+        document.activeElement === document.querySelector(sel)
+      );
+    }, attachTriggerSelector);
 
     // -------------------------------------------------------------------------
     // B. Submit synthetic case via keyboard/UI & audit every authenticated view
@@ -524,6 +565,9 @@ async function main() {
       reducedMotionResult,
       skipLinkFocused,
       fileLabelFocusRing,
+      attachMenuKeyboardNav: { attachMenuNavOk, attachMenuEscRestored },
+      consoleErrors,
+      pageErrors,
       hindiRendering: { ...hiCheck, screenshotPath: hiShotPath },
       bengaliRendering: { ...bnCheck, screenshotPath: bnShotPath },
       privacyAriaSnapshotLineCount: privacyAriaSnapshot.split('\n').length,
@@ -548,6 +592,15 @@ async function main() {
     }
     if (!fileLabelFocusRing.reached || fileLabelFocusRing.outlineStyle === 'none') {
       failures.push('File upload .file-label did not display a visible :focus-within outline');
+    }
+    if (!attachMenuNavOk || !attachMenuEscRestored) {
+      failures.push('Attachment role="menu" keyboard navigation or Escape focus restoration failed');
+    }
+    if (consoleErrors.length > 0) {
+      failures.push(`Browser console errors observed: ${consoleErrors.join('; ')}`);
+    }
+    if (pageErrors.length > 0) {
+      failures.push(`Uncaught browser page errors observed: ${pageErrors.join('; ')}`);
     }
     if (!hiCheck.hasDevanagariRange || hiCheck.hasMojibake || !hiCheck.boundingBox || hiCheck.boundingBox.width <= 0) {
       failures.push('Hindi Devanagari rendering failed');

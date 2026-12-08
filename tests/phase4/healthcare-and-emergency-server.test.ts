@@ -56,7 +56,7 @@ describe('Phase 4 — Healthcare Guardrails, Static Emergency Library & Verified
   });
 
   it('enforces no-diagnosis / no-prescription / out-of-range phrasing, 3-section summary, duplicate report detection, and blocks patient details from Lane B', async () => {
-    const diagnosticLlm = new MockLlmClient(async (req) => ({
+    const diagnosticLlm = new MockLlmClient(async (_req) => ({
       intentPrimary: 'Analyze lab results',
       intentSecondary: [],
       domains: ['HEALTH'],

@@ -19,7 +19,7 @@
   <a href="https://github.com/KK-Dev0/SAHAAY">
     <img src="https://img.shields.io/badge/Track-Prompt_Wars_%C3%97_Hoollow_Social_Benefit-c7cdd6?style=flat-square&labelColor=0b0d11" alt="Prompt Wars x Hoollow Social Benefit" />
   </a>
-  <img src="https://img.shields.io/badge/Vitest-123%2F123_Passing-60b892?style=flat-square&labelColor=0b0d11" alt="Vitest 123 of 123 passing" />
+  <img src="https://img.shields.io/badge/Vitest-133%2F133_Passing-60b892?style=flat-square&labelColor=0b0d11" alt="Vitest 133 of 133 passing" />
   <img src="https://img.shields.io/badge/npm_audit-0_Vulnerabilities-60b892?style=flat-square&labelColor=0b0d11" alt="npm audit 0 vulnerabilities" />
   <img src="https://img.shields.io/badge/Gemini_Model-3.5_Flash_Lite-d8eef2?style=flat-square&labelColor=0b0d11&logo=googlegemini&logoColor=d8eef2" alt="Gemini 3.5 Flash Lite" />
   <img src="https://img.shields.io/badge/Storage-Ephemeral_RAM_Only-8e95a2?style=flat-square&labelColor=0b0d11" alt="Ephemeral RAM Only" />
@@ -187,10 +187,10 @@ Every dependency below is verified directly against [package.json](./package.jso
 
 | Layer | Technologies | Role in SAHAAY |
 |---|---|---|
-| **Frontend** | `React 19.2`, `TypeScript 6.0`, `Vite 8.4`, HTML5 Canvas, Web Audio (`MediaRecorder`) &amp; `speechSynthesis` | Accessible obsidian SPA (`352.38 kB` / `105.11 kB` gzip JS), custom 3D particle orb canvas, instant client pre-triage, EN/HI/BN UI |
+| **Frontend** | `React 19.2`, `TypeScript 6.0`, `Vite 8.4`, HTML5 Canvas, Web Audio (`MediaRecorder`) &amp; `speechSynthesis` | Accessible obsidian SPA (`358.10 kB` / `107.12 kB` gzip JS), custom 3D particle orb canvas, instant client pre-triage, EN/HI/BN UI |
 | **Backend** | `Node.js >= 20.9` *(verified on `v24.20.0`)*, `Express 5.3`, `Zod 4.6`, `sharp 0.35`, `dotenv` | Two-Lane orchestration, strict schema validation, magic-byte media hygiene &amp; EXIF stripping, ephemeral RAM `SessionStore` |
 | **AI &amp; Grounding** | `@google/genai 3.7` (`gemini-3.5-flash-lite` primary default; optional validated `GEMINI_FALLBACK_MODEL`) | Lane A structured JSON extraction &amp; audio STT with bounded exponential backoff + jitter + `Retry-After`; optional billed Lane B Google Search grounding |
-| **Testing &amp; QA** | `Vitest 5.1`, `Testing Library`, `Supertest 7.2`, `jsdom 29`, `Playwright 1.65`, `tsx` | `123` unit/integration/UI/security tests, `36`-case synthetic eval harness, `3` server-backed replay demos, Chromium WCAG/multilingual QA |
+| **Testing &amp; QA** | `Vitest 5.1`, `Testing Library`, `Supertest 7.2`, `jsdom 29`, `Playwright 1.65`, `tsx` | `133` unit/integration/UI/security tests, `36`-case synthetic eval harness, `3` server-backed replay demos, Chromium WCAG/multilingual QA |
 | **Packaging &amp; Hosting** | Multi-stage non-root `Dockerfile` (`node:24-slim`, `USER node`), Render Free Tier *(current live demo)* | Reproducible container build; target Cloud Run deployment blueprint documented in [readiness/PRODUCTION_INFRASTRUCTURE_PLAN.md](./readiness/PRODUCTION_INFRASTRUCTURE_PLAN.md) |
 
 <p align="center">
@@ -350,10 +350,11 @@ npm run build
 # Start compiled production server (serves API + dist/client + GET /api/health)
 npm start
 
-# Run the entire automated Vitest suite (23 test files, 123 tests — zero live API spend)
-npx vitest run
+# Run the entire automated Vitest suite (25 test files, 133 tests — zero live API spend)
+npm test
 
-# Run phase suites, 36-case synthetic eval, 3 replay demos, Chromium a11y QA, and audit
+# Run readiness & regression suites, 36-case synthetic eval, 3 replay demos, Chromium a11y QA, and audit
+npm run test:readiness
 npm run eval:phase6
 npm run demo:replay
 npx tsx probes/phase5-browser-a11y-qa.ts
@@ -375,12 +376,12 @@ Automated tests, synthetic evaluations, headless browser checks, and live API ch
 
 | Verification Layer | Verified Result | Exact Scope &amp; Honest Boundary |
 |---|---|---|
-| `npm run typecheck` | **PASS** (`0` errors) | Client + server strict TypeScript check |
-| `npm run build` | **PASS** | `dist/client` JS `352.38 kB` (`105.11 kB` gzip) + `dist/server`; client bundle secret scan `0` hits |
-| `npx vitest run` | **PASS** (`23/23` files, `123/123` tests) | Phases 0–6 + `tests/readiness/*` (`46/46`: CSRF, pilot fail-closed, `AUD-01..12` &amp; `FIN-01..04`, load, mocked `/verify`, bounded retry/backoff, workspace UX) |
+| `npm run typecheck` | **PASS** (`0` errors) | Client + server strict TypeScript check (`strict`, `noUnusedLocals`, `noUnusedParameters`) |
+| `npm run build` | **PASS** | `dist/client` JS `358.10 kB` (`107.12 kB` gzip) + `dist/server`; client bundle secret scan `0` hits |
+| `npm test` (`vitest run`) | **PASS** (`25/25` files, `133/133` tests) | Phases 0–6 + `tests/readiness/*` (`56/56`: CSRF, pilot fail-closed, `AUD-01..12` &amp; `FIN-01..04`, load, mocked `/verify`, bounded retry/backoff, workspace UX, ErrorBoundary, WAI-ARIA keyboard nav, over-limit Blob URL cleanup &amp; API JSON 404) |
 | `npm run eval:phase6` | **PASS** (`36/36` cases, `100%` across `10` metrics) | Deterministic mock-LLM synthetic harness — **does NOT measure real-world live LLM accuracy** |
 | `npm run demo:replay` | **PASS** (`3/3` demos) | Server-backed Civic, Healthcare, and Emergency synthetic replay flows (zero live spend) |
-| `probes/phase5-browser-a11y-qa.ts` | **PASS** (`6/6` views, `0` violations) | Automated Chromium WCAG 2.2 structure, contrast, 48px targets, 320px/200% zoom, EN/HI/BN rendering — **human NVDA/JAWS/VoiceOver/TalkBack audit still required** |
+| `probes/phase5-browser-a11y-qa.ts` | **PASS** (`6/6` views, `0` violations, `0` console/page errors) | Automated Chromium WCAG 2.2 structure, roving `tabIndex`, menu keyboard nav, contrast, 48px targets, 320px/200% zoom, EN/HI/BN rendering — **human NVDA/JAWS/VoiceOver/TalkBack audit still required** |
 | Live Free-Tier Smoke (`gemini-3.5-flash-lite`) | **PASS** (`HTTP 200`) | Verified both locally (`12.1 s`) and on live Render (`5.98 s`, `domains: ["CIVIC"]`, `3` facts, `2` local actions, `0` fabricated verified claims) |
 | `npm audit` | **PASS** (`0` vulnerabilities) | Dependency vulnerability check only — **independent penetration test still required** |
 
@@ -418,7 +419,7 @@ Focused, safety-conscious contributions are welcome once you fork the repository
 2. **Preserve deterministic safety boundaries** — never weaken urgency floors, healthcare non-diagnosis guardrails, CSRF/origin validation, or closed `ToolRegistry` enforcement.
 3. **Run the full local validation suite** before opening a pull request:
    ```bash
-   npm run typecheck && npm run build && npx vitest run && npm run eval:phase6 && npm run demo:replay
+   npm run typecheck && npm run build && npm test && npm run eval:phase6 && npm run demo:replay
    ```
 4. **Keep accessibility and multilingual support intact** — test keyboard focus, ARIA landmarks, and EN/HI/BN rendering (`npx tsx probes/phase5-browser-a11y-qa.ts`).
 

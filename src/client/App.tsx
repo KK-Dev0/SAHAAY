@@ -3,227 +3,32 @@ import type { Capabilities, CaseRecord, LanguageCode } from '../shared/schemas.j
 import { UI_STRINGS } from '../shared/i18n.js';
 import { REPLAY_DEMO_META, type ReplayDemoId } from '../shared/replayDemoMeta.js';
 import { evaluateDeterministicTriage } from '../shared/triage.js';
-import { SafetyBanner } from './components/SafetyBanner.js';
-import { VoiceRecorder, type VoiceRecorderHandle } from './components/VoiceRecorder.js';
+import {
+  ATTACH_MENU_LABELS,
+  COMPOSER_PLACEHOLDERS,
+  createSyntheticCase,
+  DEFAULT_CAPABILITIES,
+  HASH_TO_TAB,
+  PROGRESS_STAGES,
+  TAB_TO_HASH,
+  type TabKey,
+} from './constants/workspaceConfig.js';
 import { AmbientBackdrop } from './components/AmbientBackdrop.js';
 import { BrandMark } from './components/BrandMark.js';
-import {
-  ActionPlanIcon,
-  ArrowUpIcon,
-  AudioFileIcon,
-  CameraIcon,
-  CloseIcon,
-  DocumentIcon,
-  EmergencyIcon,
-  HealthcareIcon,
-  ImageIcon,
-  MenuIcon,
-  MicIcon,
-  PanelToggleIcon,
-  PaperclipIcon,
-  PrivacyIcon,
-  StartIcon,
-  SummaryIcon,
-  UnderstandingIcon,
-  VerificationIcon,
-} from './components/NavIcons.js';
-import {
-  ActionPlanView,
-  PrivacySettingsView,
-  SummaryShareView,
-  UnderstandingView,
-} from './components/CaseViews.js';
+import { ComposerView } from './components/ComposerView.js';
+import { NavigationRail } from './components/NavigationRail.js';
+import { CloseIcon, MenuIcon } from './components/NavIcons.js';
+import { ActionPlanView } from './components/ActionPlanView.js';
+import { PrivacySettingsView } from './components/PrivacySettingsView.js';
+import { SummaryShareView } from './components/SummaryShareView.js';
+import { UnderstandingView } from './components/UnderstandingView.js';
 import { VerificationView } from './components/VerificationView.js';
+import type { VoiceRecorderHandle } from './components/VoiceRecorder.js';
 import {
   prepareAttachmentForUpload,
   type PreparedFile,
 } from './utils/imageResize.js';
-
-type TabKey = 'COMPOSER' | 'UNDERSTANDING' | 'VERIFICATION' | 'ACTION_PLAN' | 'SUMMARY' | 'PRIVACY';
-
-const TAB_TO_HASH: Record<TabKey, string> = {
-  COMPOSER: '#start',
-  UNDERSTANDING: '#understanding',
-  VERIFICATION: '#verification',
-  ACTION_PLAN: '#action-plan',
-  SUMMARY: '#summary',
-  PRIVACY: '#privacy',
-};
-
-const HASH_TO_TAB: Record<string, TabKey> = {
-  '#start': 'COMPOSER',
-  '#understanding': 'UNDERSTANDING',
-  '#verification': 'VERIFICATION',
-  '#action-plan': 'ACTION_PLAN',
-  '#summary': 'SUMMARY',
-  '#privacy': 'PRIVACY',
-};
-const createSyntheticCase = (): CaseRecord => {
-  const now = new Date().toISOString();
-
-  return {
-    schemaVersion: '3.0.0',
-    caseId: crypto.randomUUID(),
-    createdAt: now,
-    updatedAt: now,
-    selectedLanguage: 'en-IN',
-    jurisdiction: 'India',
-    groundingState: 'SKIPPED',
-    attachments: [],
-    voiceTranscripts: [],
-    intent: {
-      primary: 'Request clarification about a property-tax notice',
-      secondary: ['Civic assistance', 'Draft preparation'],
-    },
-    domains: ['CIVIC'],
-    summary: 'SYNTHETIC TEST CASE: A fictional property-tax notice requires clarification. No real notice or personal information is involved.',
-    summaryOriginalLanguage: 'Synthetic test case for draft editor verification.',
-    urgency: {
-      level: 'ROUTINE',
-      ruleBasedLevel: 'ROUTINE',
-      modelSuggestedLevel: 'ROUTINE',
-      floorApplied: false,
-      reasons: ['Synthetic test data; no real-world urgency assessment has been performed.'],
-    },
-    facts: [],
-    timeline: [],
-    missingInformation: [
-      'Actual notice reference number',
-      'Property details',
-      'Official payment deadline',
-    ],
-    contradictions: [],
-    evidence: [],
-    actions: [
-      {
-        id: 'synthetic-property-tax-draft',
-        title: 'Prepare a property-tax clarification request',
-        description: 'Edit and save this fictional draft locally to test the editor.',
-        reason: 'Development-only test of the editable local draft feature.',
-        bucket: 'DO_NEXT',
-        toolId: 'prepare_draft',
-        toolInput: {
-          draftText: 'SYNTHETIC TEST DRAFT\n\nSubject: Request for clarification regarding property-tax assessment\n\nTo: The Revenue / Assessment Officer\n\nDear Sir/Madam,\n\nI am writing to request clarification regarding a fictional property-tax assessment. Please provide the calculation breakdown and explain the process for requesting a reassessment, if applicable.\n\nThis is fictional test content. Replace it with verified details before using any real correspondence.\n\nSincerely,\n[Your Name]',
-        },
-        factIds: [],
-        evidenceIds: [],
-        approvalRequired: false,
-        stale: false,
-        status: 'PROPOSED',
-      },
-    ],
-    clarificationQuestions: [],
-    safetyNotices: [],
-    lastChangeSummary: 'Development-only synthetic test case. No Gemini analysis or external verification was performed.',
-  };
-};
-
-const DEFAULT_CAPABILITIES: Capabilities = {
-  phase: 4,
-  llmMode: 'LIVE',
-  modelFast: 'gemini-3.5-flash-lite',
-  modelStrong: 'gemini-3.5-flash-lite',
-  groundingAvailable: false,
-  featureFlags: {
-    voiceEnabled: true,
-    factEditingEnabled: true,
-    readAloudEnabled: true,
-    verificationUiEnabled: true,
-    healthcareModuleEnabled: true,
-    emergencyModuleEnabled: true,
-    videoEnabled: false,
-  },
-  limits: {
-    maxAttachments: 6,
-    maxImageBytes: 10 * 1024 * 1024,
-    maxPdfBytes: 20 * 1024 * 1024,
-    maxAudioBytes: 15 * 1024 * 1024,
-    maxAudioDurationSec: 300,
-    maxBase64RequestBytes: 18 * 1024 * 1024,
-  },
-  verifiedHelplines: [
-    {
-      id: 'in-112',
-      number: '112',
-      label: 'National Emergency Number (Police / Fire / Emergency)',
-      category: 'EMERGENCY',
-      stateDependent: false,
-      note: 'Unified Emergency Response Support System (ERSS).',
-      status: 'VERIFIED',
-      sourceUrl: 'https://www.india.gov.in/directory/helpline',
-      verifiedOn: '2026-12-05',
-    },
-    {
-      id: 'in-14416',
-      number: '14416',
-      label: 'Tele-MANAS (24x7 Multilingual Mental Health & Crisis Support)',
-      category: 'MENTAL_HEALTH',
-      stateDependent: false,
-      note: 'Ministry of Health & Family Welfare toll-free mental health helpline.',
-      status: 'VERIFIED',
-      sourceUrl: 'https://www.pib.gov.in/PressNoteDetails.aspx?NoteId=153277&ModuleId=3',
-      verifiedOn: '2026-12-05',
-    },
-  ],
-};
-
-const PROGRESS_STAGES = [
-  'Uploading & Securing',
-  'Safety Check',
-  'Understanding',
-  'Building Safe Steps',
-] as const;
-
-const COMPOSER_PLACEHOLDERS: Record<string, string> = {
-  'en-IN': 'Chaos in your mind? Let me help.',
-  'hi-IN': 'दिमाग घूम गया? मैं हूँ ना!',
-  'bn-IN': 'মাথা গুলিয়ে গেছে? আমি আছি তো!',
-};
-
-const ATTACH_MENU_LABELS: Record<
-  string,
-  {
-    attachAria: string;
-    photos: string;
-    pdf: string;
-    camera: string;
-    recordVoice: string;
-    uploadAudio: string;
-    micStart: string;
-    micStop: string;
-  }
-> = {
-  'en-IN': {
-    attachAria: 'Attach files or audio',
-    photos: 'Photos',
-    pdf: 'PDF Document',
-    camera: 'Camera',
-    recordVoice: 'Record Voice',
-    uploadAudio: 'Upload Audio',
-    micStart: 'Start voice recording',
-    micStop: 'Stop voice recording',
-  },
-  'hi-IN': {
-    attachAria: 'फ़ाइल या ऑडियो जोड़ें',
-    photos: 'फ़ोटो',
-    pdf: 'PDF दस्तावेज़',
-    camera: 'कैमरा',
-    recordVoice: 'आवाज़ रिकॉर्ड करें',
-    uploadAudio: 'ऑडियो अपलोड',
-    micStart: 'आवाज़ रिकॉर्डिंग शुरू करें',
-    micStop: 'आवाज़ रिकॉर्डिंग रोकें',
-  },
-  'bn-IN': {
-    attachAria: 'ফাইল বা অডিও যোগ করুন',
-    photos: 'ছবি',
-    pdf: 'PDF নথি',
-    camera: 'ক্যামেরা',
-    recordVoice: 'ভয়েস রেকর্ড',
-    uploadAudio: 'অডিও আপলোড',
-    micStart: 'ভয়েস রেকর্ডিং শুরু করুন',
-    micStop: 'ভয়েস রেকর্ডিং বন্ধ করুন',
-  },
-};
+import { copyTextToClipboard } from './utils/localActions.js';
 
 export const App: React.FC = () => {
   const [capabilities, setCapabilities] = useState<Capabilities>(DEFAULT_CAPABILITIES);
@@ -265,6 +70,7 @@ export const App: React.FC = () => {
     }
   });
   const [isLoadingReplay, setIsLoadingReplay] = useState(false);
+  const [isVerifying, setIsVerifying] = useState(false);
   const [draftEdits, setDraftEdits] = useState<Record<string, string>>({});
   const [grievanceContact, setGrievanceContact] = useState(
     'Operator Grievance Desk (not yet configured for public launch)'
@@ -277,6 +83,9 @@ export const App: React.FC = () => {
   const stageFocusRef = useRef<HTMLDivElement | null>(null);
   const shouldMoveFocusRef = useRef(false);
   const attachMenuWrapRef = useRef<HTMLDivElement | null>(null);
+  const attachTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const desktopRailToggleRef = useRef<HTMLButtonElement | null>(null);
+  const mobileMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const pdfInputRef = useRef<HTMLInputElement | null>(null);
@@ -311,7 +120,7 @@ export const App: React.FC = () => {
     []
   );
 
-  // Sync browser Back/Forward history with active section (deduplicated popstate listener)
+  // Sync browser Back/Forward history with active section
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handlePop = () => {
@@ -338,14 +147,23 @@ export const App: React.FC = () => {
     };
   }, [caseRecord, capabilities.featureFlags.verificationUiEnabled]);
 
-  // Dismiss expanded slide-out drawer or attachment popover cleanly on Escape
+  // Dismiss slide-out drawers or attachment popover cleanly on Escape with focus restoration
   useEffect(() => {
     if (!railExpanded && !mobileDrawerOpen && !attachMenuOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setRailExpanded(false);
-        setMobileDrawerOpen(false);
-        setAttachMenuOpen(false);
+      if (e.key !== 'Escape') return;
+      const wasAttachOpen = attachMenuOpen;
+      const wasMobileOpen = mobileDrawerOpen;
+      const wasRailExpanded = railExpanded;
+      setRailExpanded(false);
+      setMobileDrawerOpen(false);
+      setAttachMenuOpen(false);
+      if (wasAttachOpen) {
+        attachTriggerRef.current?.focus();
+      } else if (wasMobileOpen) {
+        mobileMenuBtnRef.current?.focus();
+      } else if (wasRailExpanded) {
+        desktopRailToggleRef.current?.focus();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -392,7 +210,7 @@ export const App: React.FC = () => {
     tabs[nextIndex]?.focus();
   };
 
-  // Restore locally saved drafts when an analyzed case becomes active.
+  // Restore locally saved drafts when an analyzed case becomes active
   useEffect(() => {
     if (!caseRecord) {
       setDraftEdits({});
@@ -401,7 +219,7 @@ export const App: React.FC = () => {
 
     try {
       const saved = sessionStorage.getItem(`sahaay:drafts:${caseRecord.caseId}`);
-      setDraftEdits(saved ? JSON.parse(saved) as Record<string, string> : {});
+      setDraftEdits(saved ? (JSON.parse(saved) as Record<string, string>) : {});
     } catch {
       setDraftEdits({});
     }
@@ -422,7 +240,7 @@ export const App: React.FC = () => {
     }
   }, [activeTab, caseRecord?.caseId]);
 
-  // Auto-size compact dock textarea cleanly up to 140px with zero native scrollbar arrows
+  // Auto-size compact dock textarea cleanly up to 140px
   useEffect(() => {
     const el = composerTextareaRef.current;
     if (!el) return;
@@ -494,6 +312,12 @@ export const App: React.FC = () => {
       if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
       return prev.filter((f) => f.id !== id);
     });
+  };
+
+  const updateFileCaption = (id: string, caption: string) => {
+    setFiles((prev) =>
+      prev.map((item) => (item.id === id ? { ...item, caption } : item))
+    );
   };
 
   const handleCancelAnalyze = () => {
@@ -575,7 +399,8 @@ export const App: React.FC = () => {
 
       if (!response.ok || !body.caseRecord) {
         const retryAfterRaw = response.headers?.get?.('retry-after');
-        const retryAfterNum = retryAfterRaw && /^\d+$/.test(retryAfterRaw.trim()) ? Number(retryAfterRaw.trim()) : null;
+        const retryAfterNum =
+          retryAfterRaw && /^\d+$/.test(retryAfterRaw.trim()) ? Number(retryAfterRaw.trim()) : null;
         const retryHint =
           retryAfterNum && retryAfterNum > 0 && retryAfterNum <= 120
             ? ` Try again in about ${retryAfterNum}s.`
@@ -681,8 +506,6 @@ export const App: React.FC = () => {
     [caseRecord]
   );
 
-  const [isVerifying, setIsVerifying] = useState(false);
-
   const handleApproveVerify = useCallback(
     async (queryIds?: string[]) => {
       if (!caseRecord || verifyingLockRef.current || isVerifying) return;
@@ -696,9 +519,19 @@ export const App: React.FC = () => {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ approve: true, queryIds }),
         });
-        const data = (await res.json()) as { caseRecord?: CaseRecord; error?: string };
+        const data = (await res.json().catch(() => ({}))) as {
+          caseRecord?: CaseRecord;
+          error?: string;
+        };
         if (!res.ok || !data.caseRecord) {
-          setErrorMsg(data.error || 'Could not complete verification.');
+          setErrorMsg(
+            data.error ||
+              (res.status === 404
+                ? 'Session expired or case not found. Start a new case or reload a Replay Demo.'
+                : res.status === 504
+                  ? 'Official source verification timed out. Please try again shortly.'
+                  : 'Could not complete verification.')
+          );
           return;
         }
         setCaseRecord(data.caseRecord);
@@ -744,13 +577,17 @@ export const App: React.FC = () => {
     [caseRecord]
   );
 
-  const handleVoiceReady = (voiceFile: PreparedFile) => {
+  const handleVoiceReady = (voiceFile: PreparedFile): boolean => {
     setErrorMsg(null);
     if (files.length >= capabilities.limits.maxAttachments) {
+      if (voiceFile.previewUrl && typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(voiceFile.previewUrl);
+      }
       setErrorMsg(`Maximum ${capabilities.limits.maxAttachments} files allowed per case.`);
-      return;
+      return false;
     }
     setFiles((prev) => [...prev, voiceFile]);
+    return true;
   };
 
   const handleEndSession = async () => {
@@ -766,7 +603,7 @@ export const App: React.FC = () => {
         try {
           sessionStorage.removeItem(`sahaay:drafts:${caseRecord.caseId}`);
         } catch {
-          // Continue clearing the rest of the session.
+          // Continue clearing the rest of the session
         }
       }
       setDraftEdits({});
@@ -845,12 +682,6 @@ export const App: React.FC = () => {
     prevCalmSafetyRef.current = isCalmSafetyContext;
   }, [isCalmSafetyContext]);
 
-  const DEMO_TAGS: Record<ReplayDemoId, string> = {
-    civic: 'Civic & Notices',
-    healthcare: 'Healthcare Navigation',
-    emergency: 'Emergency & Disaster',
-  };
-
   const handleModeShortcut = (mode: 'healthcare' | 'emergency') => {
     setRailExpanded(false);
     setMobileDrawerOpen(false);
@@ -866,31 +697,18 @@ export const App: React.FC = () => {
     void handleLoadReplayDemo(mode);
   };
 
-  const SYNTHETIC_SUGGESTIONS: Array<{
-    id: ReplayDemoId;
-    label: string;
-    ariaLabel: string;
-    icon: React.ReactNode;
-  }> = [
-    {
-      id: 'civic',
-      label: 'Civic notice conflict',
-      ariaLabel: 'Load synthetic civic notice case with conflicting dates',
-      icon: <DocumentIcon size={13} />,
-    },
-    {
-      id: 'healthcare',
-      label: 'Lab report review',
-      ariaLabel: 'Load synthetic lab report review case',
-      icon: <HealthcareIcon size={13} />,
-    },
-    {
-      id: 'emergency',
-      label: 'Floodwater safety',
-      ariaLabel: 'Load synthetic rising floodwater emergency safety case',
-      icon: <EmergencyIcon size={13} />,
-    },
-  ];
+  const handleLoadDevSyntheticCase = () => {
+    const syntheticCase = createSyntheticCase();
+    setCaseRecord(syntheticCase);
+    setDraftEdits({});
+    setSessionNotice('Development-only synthetic case loaded. No Gemini request was made.');
+    navigateToTab('ACTION_PLAN');
+  };
+
+  const handleCloseMobileDrawer = () => {
+    setMobileDrawerOpen(false);
+    mobileMenuBtnRef.current?.focus();
+  };
 
   const isDrawerOpen = railExpanded || mobileDrawerOpen;
 
@@ -923,214 +741,31 @@ export const App: React.FC = () => {
           Skip to main content
         </a>
 
-        {/* Sleek Icon Left Rail (68px Compact -> 244px Slide-Out Drawer on Expand / Mobile) */}
-        <header
-          id="nav-rail-drawer"
-          className={`app-header${railExpanded ? ' app-header--expanded' : ''}${
-            mobileDrawerOpen ? ' app-header--mobile-open' : ''
-          }`}
-        >
-          <div className="rail-inner">
-            <div className="rail-top-area">
-              <div className="rail-brand-row">
-                <button
-                  type="button"
-                  className="brand-trigger"
-                  onClick={() => navigateToTab('COMPOSER')}
-                  aria-label="SAHAAY — go to Start"
-                  title="SAHAAY — Start"
-                >
-                  <BrandMark size={24} animated={isAnalyzing} calmMode={isCalmSafetyContext} />
-                  <span className="brand-wordmark rail-label-text">SAHAAY</span>
-                </button>
-                <button
-                  type="button"
-                  className="rail-toggle-btn rail-toggle-btn--desktop"
-                  aria-expanded={railExpanded}
-                  aria-controls="nav-rail-drawer"
-                  aria-label={railExpanded ? 'Collapse navigation rail' : 'Expand navigation rail'}
-                  title={railExpanded ? 'Collapse navigation' : 'Expand navigation'}
-                  onClick={() => setRailExpanded((v) => !v)}
-                >
-                  <PanelToggleIcon size={17} />
-                </button>
-                <button
-                  type="button"
-                  className="rail-toggle-btn rail-toggle-btn--mobile-close"
-                  aria-label="Close navigation menu"
-                  onClick={() => setMobileDrawerOpen(false)}
-                >
-                  <CloseIcon size={18} />
-                </button>
-              </div>
-
-              <nav aria-label="Case navigation" className="rail-group">
-                <span className="rail-group-label rail-label-text">Workspace</span>
-                <div
-                  className="nav-tabs"
-                  role="tablist"
-                  aria-label="Case views"
-                  onKeyDown={handleTabListKeyDown}
-                >
-                  <button
-                    id="tab-composer"
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === 'COMPOSER'}
-                    aria-controls="panel-composer"
-                    className="tab-btn"
-                    title="Start / Input"
-                    onClick={() => navigateToTab('COMPOSER')}
-                  >
-                    <StartIcon size={18} />
-                    <span className="rail-item-label">Start / Input</span>
-                  </button>
-                  {caseRecord && (
-                    <>
-                      <button
-                        id="tab-understanding"
-                        type="button"
-                        role="tab"
-                        aria-selected={activeTab === 'UNDERSTANDING'}
-                        aria-controls="panel-understanding"
-                        className="tab-btn"
-                        title={strings.understandingTab}
-                        onClick={() => navigateToTab('UNDERSTANDING')}
-                      >
-                        <UnderstandingIcon size={18} />
-                        <span className="rail-item-label">{strings.understandingTab}</span>
-                      </button>
-                      <button
-                        id="tab-action-plan"
-                        type="button"
-                        role="tab"
-                        aria-selected={activeTab === 'ACTION_PLAN'}
-                        aria-controls="panel-action-plan"
-                        className="tab-btn"
-                        title={strings.actionPlanTab}
-                        onClick={() => navigateToTab('ACTION_PLAN')}
-                      >
-                        <ActionPlanIcon size={18} />
-                        <span className="rail-item-label">{strings.actionPlanTab}</span>
-                      </button>
-                      {capabilities.featureFlags.verificationUiEnabled && (
-                        <button
-                          id="tab-verification"
-                          type="button"
-                          role="tab"
-                          aria-selected={activeTab === 'VERIFICATION'}
-                          aria-controls="panel-verification"
-                          className="tab-btn"
-                          title={strings.verificationTab}
-                          onClick={() => navigateToTab('VERIFICATION')}
-                        >
-                          <VerificationIcon size={18} />
-                          <span className="rail-item-label">{strings.verificationTab}</span>
-                        </button>
-                      )}
-                      <button
-                        id="tab-summary"
-                        type="button"
-                        role="tab"
-                        aria-selected={activeTab === 'SUMMARY'}
-                        aria-controls="panel-summary"
-                        className="tab-btn"
-                        title={strings.summaryShareTab}
-                        onClick={() => navigateToTab('SUMMARY')}
-                      >
-                        <SummaryIcon size={18} />
-                        <span className="rail-item-label">{strings.summaryShareTab}</span>
-                      </button>
-                    </>
-                  )}
-                  <button
-                    id="tab-privacy"
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === 'PRIVACY'}
-                    aria-controls="panel-privacy"
-                    className="tab-btn"
-                    title={strings.privacyTab}
-                    onClick={() => navigateToTab('PRIVACY')}
-                  >
-                    <PrivacyIcon size={18} />
-                    <span className="rail-item-label">{strings.privacyTab}</span>
-                  </button>
-                </div>
-              </nav>
-
-              <div className="rail-group" aria-label="Modes and safety shortcuts">
-                <span className="rail-group-label rail-label-text">Modes &amp; Safety</span>
-                <div className="rail-modes-row">
-                  {capabilities.featureFlags.healthcareModuleEnabled && (
-                    <button
-                      type="button"
-                      className={`rail-mode-btn${
-                        activeTab === 'UNDERSTANDING' && Boolean(caseRecord?.healthcareSummary)
-                          ? ' rail-mode-btn--active'
-                          : ''
-                      }`}
-                      title="Healthcare Navigation"
-                      disabled={isLoadingReplay || isAnalyzing}
-                      onClick={() => handleModeShortcut('healthcare')}
-                    >
-                      <HealthcareIcon size={18} />
-                      <span className="rail-item-label">Healthcare</span>
-                    </button>
-                  )}
-                  {capabilities.featureFlags.emergencyModuleEnabled && (
-                    <button
-                      type="button"
-                      className={`rail-mode-btn${
-                        activeTab === 'UNDERSTANDING' && Boolean(caseRecord?.emergencyGuidance?.length)
-                          ? ' rail-mode-btn--active'
-                          : ''
-                      }`}
-                      title="Emergency & Disaster"
-                      disabled={isLoadingReplay || isAnalyzing}
-                      onClick={() => handleModeShortcut('emergency')}
-                    >
-                      <EmergencyIcon size={18} />
-                      <span className="rail-item-label">Emergency</span>
-                    </button>
-                  )}
-                  {import.meta.env.DEV && (
-                    <button
-                      type="button"
-                      className="rail-mode-btn"
-                      title="Synthetic Case"
-                      onClick={() => {
-                        const syntheticCase = createSyntheticCase();
-                        setCaseRecord(syntheticCase);
-                        setDraftEdits({});
-                        setSessionNotice(
-                          'Development-only synthetic case loaded. No Gemini request was made.'
-                        );
-                        navigateToTab('ACTION_PLAN');
-                      }}
-                    >
-                      <DocumentIcon size={18} />
-                      <span className="rail-item-label">Synthetic Case</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            <div className="rail-footer">
-              <div className="rail-session-pill" title="Ephemeral RAM Session">
-                <span className="rail-session-dot" aria-hidden="true" />
-                <span className="rail-label-text">Ephemeral RAM Session</span>
-              </div>
-            </div>
-          </div>
-        </header>
+        <NavigationRail
+          activeTab={activeTab}
+          caseRecord={caseRecord}
+          capabilities={capabilities}
+          strings={strings}
+          railExpanded={railExpanded}
+          mobileDrawerOpen={mobileDrawerOpen}
+          isAnalyzing={isAnalyzing}
+          isLoadingReplay={isLoadingReplay}
+          isCalmSafetyContext={isCalmSafetyContext}
+          desktopToggleRef={desktopRailToggleRef}
+          onNavigateTab={navigateToTab}
+          onToggleRailExpanded={() => setRailExpanded((v) => !v)}
+          onCloseMobileDrawer={handleCloseMobileDrawer}
+          onTabListKeyDown={handleTabListKeyDown}
+          onModeShortcut={handleModeShortcut}
+          onLoadDevSyntheticCase={import.meta.env.DEV ? handleLoadDevSyntheticCase : undefined}
+        />
 
         <div className="app-stage-column">
           {/* Compact Mobile Bar (<= 960px) + Always-Accessible Top Utility Strip */}
           <div className="stage-top-bar no-print">
             <div className="mobile-bar-left">
               <button
+                ref={mobileMenuBtnRef}
                 type="button"
                 className="mobile-menu-btn"
                 aria-expanded={mobileDrawerOpen}
@@ -1240,666 +875,170 @@ export const App: React.FC = () => {
               className={`view-stage ${suppressViewMotion ? 'view-stage--static' : 'view-stage--animated'}`}
             >
               {activeTab === 'COMPOSER' && (
-                <div
-                  id="panel-composer"
-                  role="tabpanel"
-                  aria-labelledby="tab-composer"
-                  className="obsidian-home"
-                >
-                  <form ref={composerFormRef} onSubmit={handleAnalyze} noValidate>
-                    {/* Centered Balanced Obsidian Hero + 3 Synthetic Suggestions + Sleek Input Capsule */}
-                    <section className="obsidian-hero-stage" aria-labelledby="hero-heading">
-                      <div className="hero-header-block">
-                        <p className="hero-descriptor" lang={selectedLanguage !== 'en-IN' ? 'en' : undefined}>
-                          PUBLIC-INTEREST CASE NAVIGATOR
-                        </p>
-                        <h1
-                          id="hero-heading"
-                          className="hero-display"
-                          lang={selectedLanguage !== 'en-IN' ? 'en' : undefined}
-                        >
-                          <span className="hero-weight-semi">From messy information</span>{' '}
-                          <span className="hero-weight-light">to your next safe step.</span>
-                        </h1>
-                        <h2
-                          className="hero-v3-subtitle"
-                          lang={selectedLanguage !== 'en-IN' ? 'en' : undefined}
-                        >
-                          {strings.headline}
-                        </h2>
-                      </div>
+                <ComposerView
+                  selectedLanguage={selectedLanguage}
+                  strings={strings}
+                  composerPlaceholder={composerPlaceholder}
+                  attachLabels={attachLabels}
+                  capabilities={capabilities}
+                  clientPreTriage={clientPreTriage}
+                  text={text}
+                  files={files}
+                  adultConfirmed={adultConfirmed}
+                  pilotConsentConfirmed={pilotConsentConfirmed}
+                  pilotInviteCode={pilotInviteCode}
+                  isAnalyzing={isAnalyzing}
+                  stageIndex={stageIndex}
+                  errorMsg={errorMsg}
+                  isLoadingReplay={isLoadingReplay}
+                  isVoiceRecording={isVoiceRecording}
+                  isCalmSafetyContext={isCalmSafetyContext}
+                  attachMenuOpen={attachMenuOpen}
+                  attachMenuWrapRef={attachMenuWrapRef}
+                  attachTriggerRef={attachTriggerRef}
+                  composerFormRef={composerFormRef}
+                  composerTextareaRef={composerTextareaRef}
+                  imageInputRef={imageInputRef}
+                  cameraInputRef={cameraInputRef}
+                  pdfInputRef={pdfInputRef}
+                  voiceRecorderRef={voiceRecorderRef}
+                  onTextChange={setText}
+                  onAdultConfirmedChange={setAdultConfirmed}
+                  onPilotConsentChange={setPilotConsentConfirmed}
+                  onPilotInviteCodeChange={setPilotInviteCode}
+                  onSetAttachMenuOpen={setAttachMenuOpen}
+                  onFilesSelected={(e, kind) => void handleFilesSelected(e, kind)}
+                  onRemoveFile={removeFile}
+                  onUpdateFileCaption={updateFileCaption}
+                  onVoiceReady={handleVoiceReady}
+                  onVoiceError={(msg) => setErrorMsg(msg)}
+                  onVoiceRecordingChange={setIsVoiceRecording}
+                  onAnalyze={(e) => void handleAnalyze(e)}
+                  onCancelAnalyze={handleCancelAnalyze}
+                  onLoadReplayDemo={(demoId) => void handleLoadReplayDemo(demoId)}
+                />
+              )}
 
-                      {/* Instant client-side pre-submit safety banner */}
-                      <SafetyBanner
-                        urgencyLevel={clientPreTriage.ruleBasedLevel}
-                        notices={clientPreTriage.safetyNotices}
-                        helplines={capabilities.verifiedHelplines}
-                        disclaimer={strings.urgencyDisclaimer}
-                      />
-
-                      {/* 3 Compact Icon-Prefixed Synthetic Case Suggestions */}
-                      <div
-                        className="suggestion-chips-row"
-                        role="group"
-                        aria-label="Synthetic sample cases"
-                      >
-                        {(capabilities.pilotScope?.enabled
-                          ? SYNTHETIC_SUGGESTIONS.filter((item) => item.id === 'civic')
-                          : SYNTHETIC_SUGGESTIONS
-                        ).map((item) => (
-                          <button
-                            key={item.id}
-                            type="button"
-                            className="suggestion-chip"
-                            disabled={isLoadingReplay || isAnalyzing}
-                            aria-label={item.ariaLabel}
-                            onClick={() => void handleLoadReplayDemo(item.id)}
-                          >
-                            {item.icon}
-                            <span>{item.label}</span>
-                          </button>
-                        ))}
-                      </div>
-
-                      {/* Hidden file pickers driven by the WhatsApp-style attachment popover */}
-                      <input
-                        ref={imageInputRef}
-                        className="sr-only-input"
-                        tabIndex={-1}
-                        aria-hidden="true"
-                        aria-label={attachLabels.photos}
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        multiple
-                        onChange={(e) => handleFilesSelected(e, 'IMAGE')}
-                      />
-                      <input
-                        ref={cameraInputRef}
-                        className="sr-only-input"
-                        tabIndex={-1}
-                        aria-hidden="true"
-                        aria-label={attachLabels.camera}
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp"
-                        capture="environment"
-                        onChange={(e) => handleFilesSelected(e, 'IMAGE')}
-                      />
-                      <input
-                        ref={pdfInputRef}
-                        className="sr-only-input"
-                        tabIndex={-1}
-                        aria-hidden="true"
-                        aria-label={attachLabels.pdf}
-                        type="file"
-                        accept="application/pdf"
-                        multiple
-                        onChange={(e) => handleFilesSelected(e, 'PDF')}
-                      />
-
-                      {/* Sleek Compact Chat/Case Input Dock */}
-                      <div className="intake-dock">
-                        {files.length > 0 && (
-                          <div className="dock-file-strip" aria-label="Attached files">
-                            {files.map((f) => (
-                              <span key={f.id} className="dock-file-chip">
-                                <span className="dock-file-name">{f.filename}</span>
-                                <button
-                                  type="button"
-                                  className="dock-file-remove"
-                                  aria-label={`Remove ${f.filename}`}
-                                  onClick={() => removeFile(f.id)}
-                                >
-                                  <CloseIcon size={12} />
-                                </button>
-                              </span>
-                            ))}
-                          </div>
-                        )}
-
-                        {isAnalyzing ? (
-                          <div className="inline-loader-bar" aria-live="polite">
-                            <div className="inline-loader-status">
-                              <BrandMark size={24} animated calmMode={isCalmSafetyContext} />
-                              <span>{PROGRESS_STAGES[stageIndex]}</span>
-                            </div>
-                            <button
-                              type="button"
-                              className="dock-cancel-btn"
-                              onClick={handleCancelAnalyze}
-                            >
-                              {strings.cancelButton}
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="dock-input-row">
-                            {/* Left Side: Compact Paperclip Icon + WhatsApp-Style Floating Attachment Menu */}
-                            <div className="dock-attach-anchor" ref={attachMenuWrapRef}>
-                              <button
-                                type="button"
-                                className={`dock-icon-btn${
-                                  attachMenuOpen ? ' dock-icon-btn--active' : ''
-                                }`}
-                                aria-expanded={attachMenuOpen}
-                                aria-haspopup="menu"
-                                aria-controls="dock-attach-popover"
-                                aria-label={attachLabels.attachAria}
-                                title={attachLabels.attachAria}
-                                onClick={() => setAttachMenuOpen((v) => !v)}
-                              >
-                                <PaperclipIcon size={16} />
-                                {files.length > 0 && (
-                                  <span className="dock-attach-count" aria-hidden="true">
-                                    {files.length}
-                                  </span>
-                                )}
-                              </button>
-
-                              {attachMenuOpen && (
-                                <div
-                                  id="dock-attach-popover"
-                                  role="menu"
-                                  aria-label={attachLabels.attachAria}
-                                  className="attach-popover"
-                                >
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    className="attach-menu-item"
-                                    onClick={() => {
-                                      setAttachMenuOpen(false);
-                                      imageInputRef.current?.click();
-                                    }}
-                                  >
-                                    <span className="attach-menu-badge attach-menu-badge--photos">
-                                      <ImageIcon size={14} />
-                                    </span>
-                                    <span>{attachLabels.photos}</span>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    className="attach-menu-item"
-                                    onClick={() => {
-                                      setAttachMenuOpen(false);
-                                      pdfInputRef.current?.click();
-                                    }}
-                                  >
-                                    <span className="attach-menu-badge attach-menu-badge--pdf">
-                                      <DocumentIcon size={14} />
-                                    </span>
-                                    <span>{attachLabels.pdf}</span>
-                                  </button>
-
-                                  <button
-                                    type="button"
-                                    role="menuitem"
-                                    className="attach-menu-item"
-                                    onClick={() => {
-                                      setAttachMenuOpen(false);
-                                      cameraInputRef.current?.click();
-                                    }}
-                                  >
-                                    <span className="attach-menu-badge attach-menu-badge--camera">
-                                      <CameraIcon size={14} />
-                                    </span>
-                                    <span>{attachLabels.camera}</span>
-                                  </button>
-
-                                  {capabilities.featureFlags.voiceEnabled && (
-                                    <>
-                                      <button
-                                        type="button"
-                                        role="menuitem"
-                                        className="attach-menu-item"
-                                        onClick={() => {
-                                          setAttachMenuOpen(false);
-                                          voiceRecorderRef.current?.startRecording();
-                                        }}
-                                      >
-                                        <span className="attach-menu-badge attach-menu-badge--voice">
-                                          <MicIcon size={14} />
-                                        </span>
-                                        <span>{attachLabels.recordVoice}</span>
-                                      </button>
-
-                                      <button
-                                        type="button"
-                                        role="menuitem"
-                                        className="attach-menu-item"
-                                        onClick={() => {
-                                          setAttachMenuOpen(false);
-                                          voiceRecorderRef.current?.openAudioUpload();
-                                        }}
-                                      >
-                                        <span className="attach-menu-badge attach-menu-badge--audio">
-                                          <AudioFileIcon size={14} />
-                                        </span>
-                                        <span>{attachLabels.uploadAudio}</span>
-                                      </button>
-                                    </>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Center: Compact Auto-Sized Text Area with Language-Reactive Placeholder */}
-                            <label className="sr-only-input" htmlFor="case-text">
-                              What is happening?
-                            </label>
-                            <textarea
-                              ref={composerTextareaRef}
-                              id="case-text"
-                              rows={1}
-                              className="dock-textarea"
-                              placeholder={composerPlaceholder}
-                              value={text}
-                              onChange={(e) => setText(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                                  e.preventDefault();
-                                  if (!isAnalyzing) {
-                                    const form = composerFormRef.current;
-                                    if (form?.requestSubmit) {
-                                      form.requestSubmit();
-                                    } else {
-                                      form?.dispatchEvent(
-                                        new Event('submit', { bubbles: true, cancelable: true })
-                                      );
-                                    }
-                                  }
-                                }
-                              }}
-                            />
-
-                            {/* Right Side: Compact Microphone Icon + Specular Submit Action */}
-                            <div className="dock-right-controls">
-                              {capabilities.featureFlags.voiceEnabled && (
-                                <button
-                                  type="button"
-                                  className={`dock-icon-btn${
-                                    isVoiceRecording ? ' dock-icon-btn--recording' : ''
-                                  }`}
-                                  aria-label={
-                                    isVoiceRecording
-                                      ? attachLabels.micStop
-                                      : attachLabels.micStart
-                                  }
-                                  title={
-                                    isVoiceRecording
-                                      ? attachLabels.micStop
-                                      : attachLabels.micStart
-                                  }
-                                  onClick={() => voiceRecorderRef.current?.toggleRecording()}
-                                >
-                                  <MicIcon size={16} />
-                                </button>
-                              )}
-
-                              <button
-                                type="submit"
-                                className="dock-submit-btn"
-                                aria-label={strings.analyzeButton}
-                                title={strings.analyzeButton}
-                              >
-                                <ArrowUpIcon size={16} />
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {errorMsg && (
-                          <div className="banner banner-danger dock-error" role="alert">
-                            {errorMsg}
-                          </div>
-                        )}
-                      </div>
-
-                      <label className="checkbox-label checkbox-label--centered checkbox-label--compact">
-                        <input
-                          type="checkbox"
-                          checked={adultConfirmed}
-                          onChange={(e) => setAdultConfirmed(e.target.checked)}
-                        />
-                        <span>{strings.adultConfirmLabel}</span>
-                      </label>
-
-                      {capabilities.pilotScope?.enabled && (
-                        <div className="banner banner-info" role="status" style={{ marginTop: 12 }}>
-                          <p style={{ margin: '0 0 8px' }}>
-                            <strong>Controlled Pilot Mode (Stage 2A):</strong> Invite-only English
-                            civic &amp; administrative notices. Healthcare, emergencies, financial
-                            decisions, and unreviewed Hindi/Bengali content are excluded.
-                          </p>
-                          <label htmlFor="pilot-invite-code" style={{ display: 'block', marginBottom: 8 }}>
-                            <span>Pilot Invitation Code</span>
-                            <input
-                              id="pilot-invite-code"
-                              type="password"
-                              autoComplete="off"
-                              className="text-input"
-                              placeholder="Enter invitation code from facilitator"
-                              value={pilotInviteCode}
-                              onChange={(e) => setPilotInviteCode(e.target.value)}
-                              style={{ marginTop: 4 }}
-                            />
-                          </label>
-                          <label className="checkbox-label checkbox-label--compact">
-                            <input
-                              type="checkbox"
-                              checked={pilotConsentConfirmed}
-                              onChange={(e) => setPilotConsentConfirmed(e.target.checked)}
-                            />
-                            <span>
-                              I have reviewed the pilot information sheet and confirm my submission
-                              is an English civic/administrative notice (not healthcare or an active
-                              emergency).
-                            </span>
-                          </label>
-                        </div>
-                      )}
-                    </section>
-
-                    {/* Compact Secondary Section Below the Fold: Voice Controls & Attachment Details */}
-                    <section
-                      className="secondary-stage-section"
-                      aria-labelledby="group-multimodal-heading"
-                    >
-                      <div className="secondary-stage-header">
-                        <h3 id="group-multimodal-heading" className="secondary-stage-title">
-                          Voice &amp; Attachments
-                        </h3>
-                        <span className="secondary-stage-meta">
-                          {files.length} / {capabilities.limits.maxAttachments} attached
-                        </span>
-                      </div>
-
-                      {capabilities.featureFlags.voiceEnabled && (
-                        <VoiceRecorder
-                          ref={voiceRecorderRef}
-                          strings={strings}
-                          maxAudioBytes={capabilities.limits.maxAudioBytes}
-                          maxAudioDurationSec={capabilities.limits.maxAudioDurationSec}
-                          maxBase64RequestBytes={capabilities.limits.maxBase64RequestBytes}
-                          disabled={isAnalyzing}
-                          onVoiceReady={handleVoiceReady}
-                          onError={(msg) => setErrorMsg(msg)}
-                          onRecordingChange={setIsVoiceRecording}
-                        />
-                      )}
-
-                      <p className="limits-note">
-                        Max {capabilities.limits.maxAttachments} files · Images, PDFs, or audio ·
-                        Ephemeral RAM only
-                      </p>
-
-                      {files.length > 0 && (
-                        <ul className="attachment-list" aria-label="Selected attachments">
-                          {files.map((f) => (
-                            <li key={f.id} className="attachment-item">
-                              <div
-                                style={{
-                                  display: 'flex',
-                                  flex: '1 1 220px',
-                                  minWidth: 0,
-                                  alignItems: 'center',
-                                  gap: 12,
-                                }}
-                              >
-                                {f.kind === 'IMAGE' && f.previewUrl && (
-                                  <img
-                                    src={f.previewUrl}
-                                    alt={`Preview of ${f.filename}`}
-                                    className="attachment-thumb"
-                                  />
-                                )}
-                                {f.kind === 'VOICE' && f.previewUrl && (
-                                  <audio
-                                    controls
-                                    src={f.previewUrl}
-                                    aria-label={`Audio preview of ${f.filename}`}
-                                  />
-                                )}
-                                <div style={{ flex: 1, minWidth: 0 }}>
-                                  <strong className="tabular">{f.filename}</strong>{' '}
-                                  <span className="muted-text tabular">
-                                    ({f.kind}, {Math.max(1, Math.round(f.sizeBytes / 1024))} KB)
-                                  </span>
-                                  <div style={{ marginTop: 8 }}>
-                                    <label className="sr-only-input" htmlFor={`caption-${f.id}`}>
-                                      Optional note for {f.filename}
-                                    </label>
-                                    <input
-                                      id={`caption-${f.id}`}
-                                      type="text"
-                                      className="text-input"
-                                      placeholder="Optional note (e.g., Voice note explains this photo)"
-                                      value={f.caption}
-                                      onChange={(e) =>
-                                        setFiles((prev) =>
-                                          prev.map((item) =>
-                                            item.id === f.id
-                                              ? { ...item, caption: e.target.value }
-                                              : item
-                                          )
-                                        )
-                                      }
-                                    />
-                                  </div>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                className="btn btn-ghost"
-                                onClick={() => removeFile(f.id)}
-                              >
-                                Remove
-                              </button>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </section>
-
-                    {/* Breathable Secondary Section: Plain-Language Data Notice */}
-                    <section
-                      className="secondary-stage-section"
-                      aria-labelledby="group-privacy-heading"
-                    >
-                      <div className="secondary-stage-header">
-                        <h3 id="group-privacy-heading" className="secondary-stage-title">
-                          {strings.consentHeading}
-                        </h3>
-                        <span className="secondary-stage-meta">RAM-only · Instant erasure</span>
-                      </div>
-
-                      <div className="privacy-notice-grid">
-                        <div>
-                          <span className="privacy-notice-label">What leaves your device</span>
-                          <p className="secondary-text" style={{ fontSize: '0.88rem' }}>
-                            {strings.consentLeavesDevice}
-                          </p>
-                        </div>
-                        <div>
-                          <span className="privacy-notice-label">Purpose &amp; temporary processing</span>
-                          <p className="muted-text" style={{ fontSize: '0.88rem' }}>
-                            {strings.consentPurpose}
-                          </p>
-                        </div>
-                      </div>
-                    </section>
-                  </form>
-
-                  {/* Breathable Secondary Section: Synthetic Replay Samples */}
-                  <section
-                    className="secondary-stage-section"
-                    aria-labelledby="replay-demos-heading"
-                  >
-                    <div className="secondary-stage-header">
-                      <h2 id="replay-demos-heading">
-                        Interactive Replay Demos (Simulated Synthetic Data)
-                      </h2>
-                      <span className="badge">Simulated · Zero Live API Calls</span>
-                    </div>
-                    <p className="limits-note">
-                      Explore three reproducible synthetic demonstrations without a live Gemini API
-                      key or Search billing. Replay Mode uses pre-built synthetic data only and
-                      never represents live model execution or live official-source verification.
-                    </p>
-
-                    <div className="replay-list">
-                      {(capabilities.pilotScope?.enabled
-                        ? (['civic'] as const)
-                        : (['civic', 'healthcare', 'emergency'] as const)
-                      ).map((demoId) => (
-                        <article key={demoId} className="replay-row">
-                          <div className="replay-row-info">
-                            <span className="replay-row-tag">{DEMO_TAGS[demoId]}</span>
-                            <p className="replay-row-desc">{REPLAY_DEMO_META[demoId].summaryNote}</p>
-                          </div>
-                          <button
-                            type="button"
-                            className="btn"
-                            disabled={isLoadingReplay || isAnalyzing}
-                            onClick={() => void handleLoadReplayDemo(demoId)}
-                          >
-                            {REPLAY_DEMO_META[demoId].buttonLabel}
-                          </button>
-                        </article>
-                      ))}
-                    </div>
-                  </section>
+              {activeTab === 'UNDERSTANDING' && caseRecord && (
+                <div id="panel-understanding" role="tabpanel" aria-labelledby="tab-understanding">
+                  <UnderstandingView
+                    caseRecord={caseRecord}
+                    strings={strings}
+                    helplines={capabilities.verifiedHelplines}
+                    factEditingEnabled={capabilities.featureFlags.factEditingEnabled}
+                    readAloudEnabled={capabilities.featureFlags.readAloudEnabled}
+                    healthcareModuleEnabled={capabilities.featureFlags.healthcareModuleEnabled}
+                    emergencyModuleEnabled={capabilities.featureFlags.emergencyModuleEnabled}
+                    plainLanguage={plainLanguage}
+                    isReplayMode={Boolean(replayBanner)}
+                    onEditFact={(factId, patch) =>
+                      handleCasePatch(`/facts/${factId}`, patch)
+                    }
+                    onResolveContradiction={(contradictionId, resolution) =>
+                      handleCasePatch(`/contradictions/${contradictionId}`, { resolution })
+                    }
+                    onAnswerClarification={(questionId, answer) =>
+                      handleCasePatch(`/clarifications/${questionId}`, { answer })
+                    }
+                    onConfirmLocation={(location) =>
+                      handleCasePatch('/location', { location })
+                    }
+                    onCopyIncidentSummary={async () => {
+                      const res = await executeTool({ toolId: 'copy_text', redact: true });
+                      if (!res.ok || !res.content) return false;
+                      return copyTextToClipboard(res.content);
+                    }}
+                    onAuthorizePhoneLink={(targetNumber) =>
+                      executeTool({
+                        toolId: 'open_phone_link',
+                        targetNumber,
+                        userConfirmedOpen: true,
+                      })
+                    }
+                  />
                 </div>
               )}
 
-        {activeTab === 'UNDERSTANDING' && caseRecord && (
-          <div id="panel-understanding" role="tabpanel" aria-labelledby="tab-understanding">
-          <UnderstandingView
-            caseRecord={caseRecord}
-            strings={strings}
-            helplines={capabilities.verifiedHelplines}
-            factEditingEnabled={capabilities.featureFlags.factEditingEnabled}
-            readAloudEnabled={capabilities.featureFlags.readAloudEnabled}
-            healthcareModuleEnabled={capabilities.featureFlags.healthcareModuleEnabled}
-            emergencyModuleEnabled={capabilities.featureFlags.emergencyModuleEnabled}
-            plainLanguage={plainLanguage}
-            isReplayMode={Boolean(replayBanner)}
-            onEditFact={(factId, patch) =>
-              handleCasePatch(`/facts/${factId}`, patch)
-            }
-            onResolveContradiction={(contradictionId, resolution) =>
-              handleCasePatch(`/contradictions/${contradictionId}`, { resolution })
-            }
-            onAnswerClarification={(questionId, answer) =>
-              handleCasePatch(`/clarifications/${questionId}`, { answer })
-            }
-            onConfirmLocation={(location) =>
-              handleCasePatch('/location', { location })
-            }
-            onCopyIncidentSummary={async () => {
-              const res = await executeTool({ toolId: 'copy_text', redact: true });
-              if (!res.ok || !res.content) return false;
-              if (navigator.clipboard?.writeText) {
-                try {
-                  await navigator.clipboard.writeText(res.content);
-                  return true;
-                } catch {
-                  return false;
-                }
-              }
-              return true;
-            }}
-            onAuthorizePhoneLink={(targetNumber) =>
-              executeTool({
-                toolId: 'open_phone_link',
-                targetNumber,
-                userConfirmedOpen: true,
-              })
-            }
-          />
-          </div>
-        )}
+              {activeTab === 'VERIFICATION' &&
+                caseRecord &&
+                capabilities.featureFlags.verificationUiEnabled && (
+                  <div id="panel-verification" role="tabpanel" aria-labelledby="tab-verification">
+                    <VerificationView
+                      caseRecord={caseRecord}
+                      strings={strings}
+                      groundingAvailable={capabilities.groundingAvailable}
+                      isVerifying={isVerifying}
+                      onApproveVerify={handleApproveVerify}
+                      onOpenOfficialSite={({ evidenceId, targetUrl }) =>
+                        executeTool({
+                          toolId: 'open_official_site',
+                          evidenceId,
+                          targetUrl,
+                          userConfirmedOpen: true,
+                        })
+                      }
+                    />
+                  </div>
+                )}
 
-        {activeTab === 'VERIFICATION' &&
-          caseRecord &&
-          capabilities.featureFlags.verificationUiEnabled && (
-            <div id="panel-verification" role="tabpanel" aria-labelledby="tab-verification">
-            <VerificationView
-              caseRecord={caseRecord}
-              strings={strings}
-              groundingAvailable={capabilities.groundingAvailable}
-              isVerifying={isVerifying}
-              onApproveVerify={handleApproveVerify}
-              onOpenOfficialSite={({ evidenceId, targetUrl }) =>
-                executeTool({
-                  toolId: 'open_official_site',
-                  evidenceId,
-                  targetUrl,
-                  userConfirmedOpen: true,
-                })
-              }
-            />
+              {activeTab === 'ACTION_PLAN' && caseRecord && (
+                <div id="panel-action-plan" role="tabpanel" aria-labelledby="tab-action-plan">
+                  <ActionPlanView
+                    caseRecord={caseRecord}
+                    strings={strings}
+                    readAloudEnabled={capabilities.featureFlags.readAloudEnabled}
+                    onExecuteTool={executeTool}
+                    draftEdits={draftEdits}
+                    onDraftChange={handleDraftChange}
+                    onSaveDraft={handleSaveDraft}
+                  />
+                </div>
+              )}
+
+              {activeTab === 'SUMMARY' && caseRecord && (
+                <div id="panel-summary" role="tabpanel" aria-labelledby="tab-summary">
+                  <SummaryShareView
+                    caseRecord={caseRecord}
+                    strings={strings}
+                    onExecuteTool={executeTool}
+                  />
+                </div>
+              )}
+
+              {activeTab === 'PRIVACY' && (
+                <div id="panel-privacy" role="tabpanel" aria-labelledby="tab-privacy">
+                  <PrivacySettingsView
+                    strings={strings}
+                    grievanceContact={grievanceContact}
+                    largeFont={largeFont}
+                    plainLanguage={plainLanguage}
+                    onToggleLargeFont={() => setLargeFont((v) => !v)}
+                    onTogglePlainLanguage={() => setPlainLanguage((v) => !v)}
+                    onEndSession={handleEndSession}
+                  />
+                </div>
+              )}
             </div>
-          )}
+          </main>
 
-        {activeTab === 'ACTION_PLAN' && caseRecord && (
-          <div id="panel-action-plan" role="tabpanel" aria-labelledby="tab-action-plan">
-          <ActionPlanView
-            caseRecord={caseRecord}
-            strings={strings}
-            readAloudEnabled={capabilities.featureFlags.readAloudEnabled}
-            onExecuteTool={executeTool}
-            draftEdits={draftEdits}
-            onDraftChange={handleDraftChange}
-            onSaveDraft={handleSaveDraft}
-          />
-          </div>
-        )}
-
-        {activeTab === 'SUMMARY' && caseRecord && (
-          <div id="panel-summary" role="tabpanel" aria-labelledby="tab-summary">
-          <SummaryShareView
-            caseRecord={caseRecord}
-            strings={strings}
-            onExecuteTool={executeTool}
-          />
-          </div>
-        )}
-
-            {activeTab === 'PRIVACY' && (
-              <div id="panel-privacy" role="tabpanel" aria-labelledby="tab-privacy">
-                <PrivacySettingsView
-                  strings={strings}
-                  grievanceContact={grievanceContact}
-                  largeFont={largeFont}
-                  plainLanguage={plainLanguage}
-                  onToggleLargeFont={() => setLargeFont((v) => !v)}
-                  onTogglePlainLanguage={() => setPlainLanguage((v) => !v)}
-                  onEndSession={handleEndSession}
-                />
+          <footer className="app-footer no-print">
+            <div className="app-footer-inner">
+              <div className="app-footer-meta">
+                <strong className="app-footer-brand">SAHAAY</strong>
+                <span>
+                  Ephemeral session workspace — navigation aid only (not medical, legal, or
+                  emergency dispatch advice).
+                </span>
               </div>
-            )}
-          </div>
-        </main>
-
-        <footer className="app-footer no-print">
-          <div className="app-footer-inner">
-            <div className="app-footer-meta">
-              <strong className="app-footer-brand">SAHAAY</strong>
-              <span>
-                Ephemeral session workspace — navigation aid only (not medical, legal, or emergency
-                dispatch advice).
-              </span>
+              <button
+                type="button"
+                className="app-footer-link"
+                onClick={() => navigateToTab('PRIVACY')}
+              >
+                {strings.privacyTab}
+              </button>
             </div>
-            <button
-              type="button"
-              className="app-footer-link"
-              onClick={() => navigateToTab('PRIVACY')}
-            >
-              {strings.privacyTab}
-            </button>
-          </div>
-        </footer>
+          </footer>
         </div>
       </div>
 

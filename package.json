@@ -14,6 +14,7 @@
     "build:server": "tsc -p tsconfig.server.json",
     "build": "npm run build:client && npm run build:server",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.server.json",
+    "test": "vitest run",
     "probe:phase0": "tsx probes/phase0-probe.ts",
     "test:phase0": "vitest run probes/phase0.test.ts",
     "test:phase1": "vitest run tests/phase1",
@@ -22,6 +23,7 @@
     "test:phase4": "vitest run tests/phase4",
     "test:phase5": "vitest run tests/phase5",
     "test:phase6": "vitest run tests/phase6",
+    "test:readiness": "vitest run tests/readiness",
     "eval:phase6": "tsx eval/run-eval.ts",
     "demo:replay": "tsx demos/run-replay-demos.ts"
   },

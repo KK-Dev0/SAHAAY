@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { EmergencyGuidanceItem, HelplineEntry } from '../../shared/schemas.js';
 import type { UiStrings } from '../../shared/i18n.js';
 
@@ -27,6 +27,10 @@ export const EmergencyView: React.FC<EmergencyViewProps> = ({
   const [isSavingLoc, setIsSavingLoc] = useState(false);
   const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
   const [phoneFeedback, setPhoneFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    setLocationInput(confirmedLocation ?? '');
+  }, [confirmedLocation]);
 
   const verifiedHelplines = helplines.filter(
     (h) =>
@@ -158,19 +162,26 @@ export const EmergencyView: React.FC<EmergencyViewProps> = ({
                     onClick={() => {
                       if (onAuthorizePhoneLink) {
                         setPhoneFeedback(null);
-                        void onAuthorizePhoneLink(h.number).then((res) => {
-                          if (res.ok && res.content) {
-                            setPhoneFeedback({
-                              ok: true,
-                              text: `Authorized ${res.content} (tap-only).`,
-                            });
-                          } else {
+                        void onAuthorizePhoneLink(h.number)
+                          .then((res) => {
+                            if (res.ok && res.content) {
+                              setPhoneFeedback({
+                                ok: true,
+                                text: `Authorized ${res.content} (tap-only).`,
+                              });
+                            } else {
+                              setPhoneFeedback({
+                                ok: false,
+                                text: res.error || 'Blocked: unverified helpline number.',
+                              });
+                            }
+                          })
+                          .catch(() => {
                             setPhoneFeedback({
                               ok: false,
-                              text: res.error || 'Blocked: unverified helpline number.',
+                              text: 'Could not verify helpline authorization right now. Dial manually if urgent.',
                             });
-                          }
-                        });
+                          });
                       }
                     }}
                   >

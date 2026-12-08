@@ -45,7 +45,8 @@ export const SafetyBanner: React.FC<SafetyBannerProps> = ({
     <section
       className={bannerClass}
       role={isDanger || isHigh ? 'alert' : 'status'}
-      aria-live="polite"
+      aria-live={isDanger || isHigh ? 'assertive' : 'polite'}
+      aria-atomic="true"
     >
       <div className="safety-banner-header">
         <strong style={{ letterSpacing: '0.03em', textTransform: 'uppercase' }}>
@@ -78,11 +79,17 @@ export const SafetyBanner: React.FC<SafetyBannerProps> = ({
                 onClick={() => {
                   if (onAuthorizePhoneLink) {
                     setPhoneError(null);
-                    void onAuthorizePhoneLink(h.number).then((res) => {
-                      if (!res.ok) {
-                        setPhoneError(res.error || 'Blocked: unverified helpline number.');
-                      }
-                    });
+                    void onAuthorizePhoneLink(h.number)
+                      .then((res) => {
+                        if (!res.ok) {
+                          setPhoneError(res.error || 'Blocked: unverified helpline number.');
+                        }
+                      })
+                      .catch(() => {
+                        setPhoneError(
+                          'Could not verify helpline authorization right now. Dial manually if urgent.'
+                        );
+                      });
                   }
                 }}
               >

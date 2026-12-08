@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import type { CaseRecord } from '../../shared/schemas.js';
 import type { UiStrings } from '../../shared/i18n.js';
 
@@ -24,6 +24,14 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
 }) => {
   const [pendingConfirmId, setPendingConfirmId] = useState<string | null>(null);
   const [siteFeedback, setSiteFeedback] = useState<string | null>(null);
+  const triggerBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  const cancelConfirmAndRestoreFocus = (evidenceId: string) => {
+    setPendingConfirmId(null);
+    requestAnimationFrame(() => {
+      triggerBtnRefs.current[evidenceId]?.focus();
+    });
+  };
 
   const handleConfirmOpen = async (evidenceId: string, targetUrl: string) => {
     setSiteFeedback(null);
@@ -125,7 +133,11 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
           )}
         </aside>
 
-        <section className="section-surface" aria-labelledby="evidence-results-heading">
+        <section
+          className="section-surface"
+          aria-labelledby="evidence-results-heading"
+          aria-busy={isVerifying}
+        >
           <div className="section-header-row">
             <h2 id="evidence-results-heading">
               {caseRecord.evidence.length > 0
@@ -206,6 +218,12 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
                             className="url-confirm-box"
                             role="region"
                             aria-label="Confirm official URL"
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape') {
+                                e.stopPropagation();
+                                cancelConfirmAndRestoreFocus(ev.id);
+                              }
+                            }}
                           >
                             <p style={{ marginBottom: 8 }}>
                               {strings.verificationConfirmUrlPrompt}
@@ -224,7 +242,7 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
                               <button
                                 type="button"
                                 className="btn"
-                                onClick={() => setPendingConfirmId(null)}
+                                onClick={() => cancelConfirmAndRestoreFocus(ev.id)}
                               >
                                 {strings.verificationCancelOpenButton}
                               </button>
@@ -232,6 +250,9 @@ export const VerificationView: React.FC<VerificationViewProps> = ({
                           </div>
                         ) : (
                           <button
+                            ref={(el) => {
+                              triggerBtnRefs.current[ev.id] = el;
+                            }}
                             type="button"
                             className="btn"
                             onClick={() => setPendingConfirmId(ev.id)}
