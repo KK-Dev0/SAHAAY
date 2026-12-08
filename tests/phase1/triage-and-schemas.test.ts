@@ -108,6 +108,168 @@ describe('Phase 1 — Schemas, Triage, Scrubber, Helplines & Model Config', () =
     expect(scrubbed).not.toContain('Aarav Testuser');
   });
 
+  it('preserves ordinary scholarship, educational, civic, medical, and institutional prose without false-positive address redaction', () => {
+    const negativeCases = [
+      'I need help understanding the documents required to apply for a student scholarship.',
+      'Required documents: State domicile certificate, household income certificate, aptitude test scorecard, and bank statement.',
+      'Apply through the State Scholarship Portal for standard post-matric studies.',
+      "St. Xavier's College and St. Stephen's College admission status and staff verification step.",
+      'Road accident emergency response; block your lost debit card at your public sector bank.',
+      'Flat fee waiver, house rent allowance, and hospital ward staff follow-up.',
+      'Submit Block Development Officer income certificate for 2026 State Road Transport scheme.',
+      'Urine culture shows bacterial colony count within normal range.',
+      'Municipal property tax issued by Nagar Palika office.',
+    ];
+
+    for (const sentence of negativeCases) {
+      const scrubbed = scrubPersonalDetails(sentence);
+      expect(scrubbed, `Unexpected redaction on: ${sentence}`).toBe(sentence);
+      expect(scrubbed).not.toContain('[REDACTED_ADDRESS]');
+    }
+  });
+
+  it('redacts genuine Indian prefix, postfix street, and locality addresses (including lowercase) while preserving surrounding wording and scholarship text in exact order', () => {
+    const positiveCases: Array<{
+      input: string;
+      expected: string;
+      forbiddenFragments: string[];
+    }> = [
+      {
+        input: 'Flat 4B, 12 MG Road, Sector 15, Indiranagar Colony',
+        expected: '[REDACTED_ADDRESS], [REDACTED_ADDRESS], [REDACTED_ADDRESS], [REDACTED_ADDRESS]',
+        forbiddenFragments: ['Flat 4B', '12 MG Road', 'Sector 15', 'Indiranagar Colony'],
+      },
+      {
+        input: 'House No. 42, Gandhi Nagar, Lane 3',
+        expected: '[REDACTED_ADDRESS], [REDACTED_ADDRESS], [REDACTED_ADDRESS]',
+        forbiddenFragments: ['House No. 42', 'Gandhi Nagar', 'Lane 3'],
+      },
+      {
+        input: 'H.No. 14-2/A, 45 Park Street, Ward 7',
+        expected: '[REDACTED_ADDRESS], [REDACTED_ADDRESS], [REDACTED_ADDRESS]',
+        forbiddenFragments: ['H.No. 14-2/A', '45 Park Street', 'Ward 7'],
+      },
+      {
+        input: 'Plot 19, Rd. 5, Nehru Nagar',
+        expected: '[REDACTED_ADDRESS], [REDACTED_ADDRESS], [REDACTED_ADDRESS]',
+        forbiddenFragments: ['Plot 19', 'Rd. 5', 'Nehru Nagar'],
+      },
+      {
+        input: 'Apt 302, 221B Baker St.',
+        expected: '[REDACTED_ADDRESS], [REDACTED_ADDRESS]',
+        forbiddenFragments: ['Apt 302', '221B Baker St.'],
+      },
+      {
+        input: 'Door No 18/4, Anna Nagar, Block C',
+        expected: '[REDACTED_ADDRESS], [REDACTED_ADDRESS], [REDACTED_ADDRESS]',
+        forbiddenFragments: ['Door No 18/4', 'Anna Nagar', 'Block C'],
+      },
+      {
+        input: 'flat 4b, 12 mg road, residing in gandhi nagar near nehru vihar',
+        expected:
+          '[REDACTED_ADDRESS], [REDACTED_ADDRESS], residing in [REDACTED_ADDRESS] near [REDACTED_ADDRESS]',
+        forbiddenFragments: ['flat 4b', '12 mg road', 'gandhi nagar', 'nehru vihar'],
+      },
+      {
+        input:
+          'Please deliver the scholarship notice to House No. 42, Gandhi Nagar, Lane 3 before Friday.',
+        expected:
+          'Please deliver the scholarship notice to [REDACTED_ADDRESS], [REDACTED_ADDRESS], [REDACTED_ADDRESS] before Friday.',
+        forbiddenFragments: ['House No. 42', 'Gandhi Nagar', 'Lane 3'],
+      },
+      {
+        input: 'Office records show H.No. 14-2/A, 45 Park Street, Ward 7 on the civic form.',
+        expected:
+          'Office records show [REDACTED_ADDRESS], [REDACTED_ADDRESS], [REDACTED_ADDRESS] on the civic form.',
+        forbiddenFragments: ['H.No. 14-2/A', '45 Park Street', 'Ward 7'],
+      },
+      {
+        input:
+          'Mail receipt to Flat 4B, 12 MG Road, Sector 15, Indiranagar Colony after verification.',
+        expected:
+          'Mail receipt to [REDACTED_ADDRESS], [REDACTED_ADDRESS], [REDACTED_ADDRESS], [REDACTED_ADDRESS] after verification.',
+        forbiddenFragments: ['Flat 4B', '12 MG Road', 'Sector 15', 'Indiranagar Colony'],
+      },
+    ];
+
+    for (const { input, expected, forbiddenFragments } of positiveCases) {
+      const scrubbed = scrubPersonalDetails(input);
+      expect(scrubbed, `Exact output mismatch for "${input}"`).toBe(expected);
+      for (const fragment of forbiddenFragments) {
+        expect(scrubbed, `Expected "${fragment}" to be redacted in "${scrubbed}"`).not.toContain(
+          fragment
+        );
+      }
+    }
+
+    // Mixed-content case: exact output verifies scholarship wording survives in order while genuine PII is redacted
+    const mixed =
+      'Student scholarship application for Aarav Testuser residing at Flat 4B, 12 MG Road, PIN 400001, phone +91 9876543210.';
+    const mixedScrubbed = scrubPersonalDetails(mixed, { persons: ['Aarav Testuser'] });
+    expect(mixedScrubbed).toBe(
+      'Student scholarship application for [REDACTED_NAME] residing at [REDACTED_ADDRESS], [REDACTED_ADDRESS], PIN [REDACTED_PIN], phone [REDACTED_PHONE].'
+    );
+  });
+
+  it('distinguishes genuine residential localities from descriptive colony/enclave phrases and preserves surrounding wording (Rule 7d)', () => {
+    // 1. Genuine residential localities -> MUST be redacted
+    const genuineLocalities = [
+      'Gandhi Nagar',
+      'Nehru Vihar',
+      'Indiranagar Colony',
+      'Anna Nagar',
+      'New Town Enclave',
+    ];
+    for (const locality of genuineLocalities) {
+      expect(scrubPersonalDetails(locality), `Expected "${locality}" to be redacted`).toBe(
+        '[REDACTED_ADDRESS]'
+      );
+    }
+
+    // Lowercase colony inside explicit address context -> MUST still be redacted
+    expect(scrubPersonalDetails('flat 4b, 12 mg road, sector 15, indiranagar colony')).toBe(
+      '[REDACTED_ADDRESS], [REDACTED_ADDRESS], [REDACTED_ADDRESS], [REDACTED_ADDRESS]'
+    );
+
+    // 2. Ordinary descriptive and institutional phrases -> MUST survive unchanged
+    const descriptivePhrases = [
+      'bacterial colony',
+      'public health colony',
+      'student housing colony',
+      'government employees colony',
+      'residential colony development',
+      'Nagar Palika',
+      'bacterial growth in a colony',
+    ];
+    for (const phrase of descriptivePhrases) {
+      expect(scrubPersonalDetails(phrase), `Unexpected redaction on "${phrase}"`).toBe(phrase);
+    }
+
+    // 3. Surrounding language preserved cleanly
+    expect(scrubPersonalDetails('residing in Gandhi Nagar')).toBe('residing in [REDACTED_ADDRESS]');
+    expect(scrubPersonalDetails('district hospital near Gandhi Nagar')).toBe(
+      'district hospital near [REDACTED_ADDRESS]'
+    );
+
+    // 4. Scholarship and civic language preserved cleanly
+    const civicPhrases = [
+      'State Student Scholarship Portal',
+      'National Scholarship Scheme',
+      'State domicile certificate',
+      'household income certificate',
+    ];
+    for (const phrase of civicPhrases) {
+      expect(scrubPersonalDetails(phrase), `Unexpected redaction on "${phrase}"`).toBe(phrase);
+    }
+
+    // 5. Layer 2 knownEntities.exactLocations still catches exact locations even when generic-sounding
+    expect(
+      scrubPersonalDetails('Applicant resides at Government Employees Colony, Sector 4.', {
+        exactLocations: ['Government Employees Colony'],
+      })
+    ).toBe('Applicant resides at [REDACTED_LOCATION], [REDACTED_ADDRESS].');
+  });
+
   it('returns only verified helplines and excludes UNVERIFIED_CANDIDATE entries (Patch E)', () => {
     const verified = getVerifiedHelplines();
     expect(verified.some((h) => h.number === '112')).toBe(true);

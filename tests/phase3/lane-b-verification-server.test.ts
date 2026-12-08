@@ -5,6 +5,7 @@ import type { ServerConfig } from '../../src/server/config/env.js';
 import {
   buildTemplatedSearchQuery,
   buildVerificationProposals,
+  sanitizePublicTemplateParam,
 } from '../../src/server/services/claimTemplates.js';
 import {
   GeminiGroundingClient,
@@ -528,5 +529,65 @@ describe('Phase 3 — Lane B Verification, PII Scrubbing, SSRF Redirect & Offlin
     const unconfRes = await unconf.searchClaim();
     expect(unconfRes.ok).toBe(false);
     expect(unconfRes.errorCode).toBe('UNCONFIGURED');
+  });
+
+  it('preserves legitimate scholarship scheme names in Lane B template sanitisation and proposals while rejecting genuine addresses', () => {
+    expect(sanitizePublicTemplateParam('State Student Scholarship Portal')).toBe(
+      'State Student Scholarship Portal'
+    );
+    expect(sanitizePublicTemplateParam('Flat 4B, 12 MG Road')).toBeNull();
+    expect(sanitizePublicTemplateParam('House No. 42, Gandhi Nagar')).toBeNull();
+
+    const proposals = buildVerificationProposals({
+      laneAResults: [
+        {
+          intentPrimary: 'Understand documents required for student scholarship',
+          intentSecondary: [],
+          domains: ['CIVIC'],
+          jurisdiction: 'India — Maharashtra',
+          summary:
+            'I need help understanding the documents required to apply for a student scholarship.',
+          summaryOriginalLanguage:
+            'I need help understanding the documents required to apply for a student scholarship.',
+          modelSuggestedUrgency: 'ROUTINE',
+          urgencyReasons: [],
+          extractedPlainTextForSafetyCheck: null,
+          attachmentReadable: true,
+          attachmentPageCount: null,
+          attachmentReadError: null,
+          facts: [],
+          timeline: [],
+          missingInformation: [],
+          contradictions: [],
+          clarificationQuestions: [],
+          proposedActions: [],
+          detectedPiiEntities: {
+            persons: ['Aarav Testuser'],
+            exactLocations: [],
+            idNumbers: [],
+          },
+          claimCandidates: [
+            {
+              claim:
+                'Documents required to apply for a student scholarship on State Student Scholarship Portal',
+              claimType: 'DOCUMENT_REQUIREMENT',
+              actOrScheme: 'State Student Scholarship Portal',
+              formCode: null,
+              state: 'Maharashtra',
+              year: '2026',
+            },
+          ],
+        },
+      ],
+      facts: [],
+      jurisdiction: 'India — Maharashtra',
+      knownEntities: { persons: ['Aarav Testuser'], exactLocations: [], idNumbers: [] },
+    });
+
+    expect(proposals).toHaveLength(1);
+    expect(proposals[0].parameters.actOrScheme).toBe('State Student Scholarship Portal');
+    expect(proposals[0].query).toContain('State Student Scholarship Portal');
+    expect(proposals[0].claim).toContain('student scholarship');
+    expect(proposals[0].claim).not.toContain('[REDACTED_ADDRESS]');
   });
 });
