@@ -90,6 +90,7 @@ interface UnderstandingViewProps {
   healthcareModuleEnabled?: boolean;
   emergencyModuleEnabled?: boolean;
   plainLanguage?: boolean;
+  isReplayMode?: boolean;
   onEditFact?: (
     factId: string,
     patch: { value?: string; userConfirmed?: boolean }
@@ -112,6 +113,7 @@ export const UnderstandingView: React.FC<UnderstandingViewProps> = ({
   healthcareModuleEnabled = false,
   emergencyModuleEnabled = false,
   plainLanguage = true,
+  isReplayMode = false,
   onEditFact,
   onResolveContradiction,
   onAnswerClarification,
@@ -145,6 +147,19 @@ export const UnderstandingView: React.FC<UnderstandingViewProps> = ({
     caseRecord.facts.length > 0
       ? Math.round((confirmedCount / caseRecord.facts.length) * 100)
       : 0;
+  const hasVerifiedEvidence =
+    caseRecord.groundingState === 'AVAILABLE' &&
+    caseRecord.evidence.some((e) => e.status === 'VERIFIED_BY_OFFICIAL_SOURCE');
+  const provenanceLabel = isReplayMode
+    ? 'Simulated Replay · Not Live AI'
+    : hasVerifiedEvidence
+      ? 'AI-Extracted + Official Source Verified'
+      : 'AI-Extracted Draft · Unverified';
+  const provenanceBadgeClass = isReplayMode
+    ? 'badge badge-warn'
+    : hasVerifiedEvidence
+      ? 'badge badge-ok'
+      : 'badge badge-unverified';
 
   return (
     <div className="workspace-flow">
@@ -227,6 +242,7 @@ export const UnderstandingView: React.FC<UnderstandingViewProps> = ({
             </div>
 
             <div className="meta-strip" style={{ marginBottom: 16 }}>
+              <span className={provenanceBadgeClass}>{provenanceLabel}</span>
               {caseRecord.domains.map((d) => (
                 <span key={d} className="badge">
                   Domain: {d}
@@ -715,7 +731,7 @@ interface ActionPlanViewProps {
     redact?: boolean;
     format?: 'txt' | 'md';
     draftText?: string;
-  }) => Promise<{ ok: boolean; content?: string; filename?: string; error?: string }>;
+  }) => Promise<{ ok: boolean; content?: string; filename?: string; mimeType?: string; error?: string }>;
   draftEdits: Record<string, string>;
   onDraftChange: (actionId: string, value: string) => void;
   onSaveDraft: (actionId: string, value: string) => boolean;
@@ -760,17 +776,36 @@ export const ActionPlanView: React.FC<ActionPlanViewProps> = ({
     }
 
     if (toolId === 'print_summary') {
-      await onExecuteTool({ toolId: 'print_summary', actionId, redact: true });
-      window.print();
+      try {
+        const printRes = await onExecuteTool({ toolId: 'print_summary', actionId, redact: true });
+        if (!printRes.ok) {
+          setStatusMessage(printRes.error || 'Could not prepare summary for printing.');
+          return;
+        }
+        window.print();
+      } catch {
+        setStatusMessage('Could not prepare summary for printing.');
+      }
       return;
     }
 
-    const res = await onExecuteTool({ toolId, actionId, redact: true });
+    let res: { ok: boolean; content?: string; filename?: string; mimeType?: string; error?: string };
+    try {
+      res = await onExecuteTool({
+        toolId,
+        actionId,
+        redact: true,
+        ...(toolId === 'download_summary' ? { format: 'txt' as const } : {}),
+      });
+    } catch {
+      setStatusMessage('Action could not be completed due to a network or server error.');
+      return;
+    }
     if (!res.ok) {
       setStatusMessage(res.error || 'Action could not be completed.');
       return;
     }
-    if (toolId === 'copy_text' && res.content) {
+    if (toolId === 'copy_text' && res.content !== undefined) {
       if (navigator.clipboard?.writeText) {
         try {
           await navigator.clipboard.writeText(res.content);
@@ -782,6 +817,17 @@ export const ActionPlanView: React.FC<ActionPlanViewProps> = ({
         }
       }
       setStatusMessage('Redacted summary copied.');
+      return;
+    }
+    if (toolId === 'download_summary' && res.content !== undefined) {
+      const blob = new Blob([res.content], { type: res.mimeType || 'text/plain;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = res.filename || 'sahaay-summary.txt';
+      a.click();
+      URL.revokeObjectURL(url);
+      setStatusMessage(`Downloaded ${a.download}.`);
     }
   };
 
@@ -930,23 +976,49 @@ export const SummaryShareView: React.FC<SummaryShareViewProps> = ({
 }) => {
   const [redact, setRedact] = useState(true);
   const [previewText, setPreviewText] = useState('');
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [isLoadingPreview, setIsLoadingPreview] = useState(true);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    onExecuteTool({ toolId: 'copy_text', redact }).then((res) => {
-      if (!cancelled && res.ok && res.content !== undefined) {
-        setPreviewText(res.content);
-      }
-    });
+    setPreviewError(null);
+    setIsLoadingPreview(true);
+    onExecuteTool({ toolId: 'copy_text', redact })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.ok && res.content !== undefined) {
+          setPreviewText(res.content);
+          setPreviewError(null);
+        } else {
+          setPreviewText('');
+          setPreviewError(
+            res.error ||
+              'Preview unavailable (session may have expired). Start a new case or reload a Replay Demo.'
+          );
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setPreviewText('');
+        setPreviewError('Could not load share preview due to a network or server error.');
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingPreview(false);
+      });
     return () => {
       cancelled = true;
     };
   }, [caseRecord.caseId, redact, onExecuteTool]);
 
   const handleCopy = async () => {
-    const res = await onExecuteTool({ toolId: 'copy_text', redact });
-    if (res.ok && res.content !== undefined) {
+    setFeedback(null);
+    try {
+      const res = await onExecuteTool({ toolId: 'copy_text', redact });
+      if (!res.ok || res.content === undefined) {
+        setFeedback(res.error || 'Could not prepare summary for copying.');
+        return;
+      }
       if (navigator.clipboard?.writeText) {
         try {
           await navigator.clipboard.writeText(res.content);
@@ -958,12 +1030,19 @@ export const SummaryShareView: React.FC<SummaryShareViewProps> = ({
         }
       }
       setFeedback('Copied to clipboard.');
+    } catch {
+      setFeedback('Could not copy summary due to a network or server error.');
     }
   };
 
   const handleDownload = async (format: 'txt' | 'md') => {
-    const res = await onExecuteTool({ toolId: 'download_summary', redact, format });
-    if (res.ok && res.content !== undefined) {
+    setFeedback(null);
+    try {
+      const res = await onExecuteTool({ toolId: 'download_summary', redact, format });
+      if (!res.ok || res.content === undefined) {
+        setFeedback(res.error || 'Could not download summary.');
+        return;
+      }
       const blob = new Blob([res.content], { type: res.mimeType || 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -972,12 +1051,23 @@ export const SummaryShareView: React.FC<SummaryShareViewProps> = ({
       a.click();
       URL.revokeObjectURL(url);
       setFeedback(`Downloaded ${a.download}.`);
+    } catch {
+      setFeedback('Could not download summary due to a network or server error.');
     }
   };
 
   const handlePrint = async () => {
-    await onExecuteTool({ toolId: 'print_summary', redact });
-    window.print();
+    setFeedback(null);
+    try {
+      const res = await onExecuteTool({ toolId: 'print_summary', redact });
+      if (!res.ok) {
+        setFeedback(res.error || 'Could not prepare summary for printing.');
+        return;
+      }
+      window.print();
+    } catch {
+      setFeedback('Could not prepare summary for printing.');
+    }
   };
 
   return (
@@ -1040,9 +1130,15 @@ export const SummaryShareView: React.FC<SummaryShareViewProps> = ({
               {redact ? 'Redacted Preview' : 'Unredacted Preview'}
             </span>
           </div>
-          <pre className="preview-pre" aria-label="Share preview">
-            {previewText || 'Loading preview...'}
-          </pre>
+          {previewError ? (
+            <div className="banner banner-danger" role="alert">
+              {previewError}
+            </div>
+          ) : (
+            <pre className="preview-pre" aria-label="Share preview">
+              {isLoadingPreview && !previewText ? 'Loading preview...' : previewText}
+            </pre>
+          )}
         </section>
       </div>
     </div>
@@ -1096,10 +1192,11 @@ export const PrivacySettingsView: React.FC<PrivacySettingsViewProps> = ({
           </article>
 
           <article className="privacy-info-card">
-            <h2>Minors &amp; Age Confirmation</h2>
+            <h2>Minors &amp; Age Self-Attestation</h2>
             <p>
-              Submission requires confirming you are 18+ (handling minors&apos; data lawfully
-              requires further legal review).
+              Submission requires 18+ self-attestation (this checkbox is not physical age
+              verification or verifiable parental consent; handling minors&apos; data lawfully
+              requires formal legal review).
             </p>
           </article>
 

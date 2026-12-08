@@ -26,7 +26,7 @@ import {
 } from '../../shared/triage.js';
 import type { KnownPiiEntities } from '../../shared/piiScrubber.js';
 import type { ServerConfig } from '../config/env.js';
-import type { LlmClient } from './llmClient.js';
+import { extractUpstreamHttpStatus, type LlmClient } from './llmClient.js';
 import { sanitizeAttachment, type SanitizedAttachmentPayload } from './mediaHygiene.js';
 import { LANE_A_LOCAL_TOOLS } from './toolRegistry.js';
 import { buildVerificationProposals } from './claimTemplates.js';
@@ -44,6 +44,7 @@ export const AnalyzeCaseRequestSchema = z.object({
   jurisdiction: z.string().max(120).nullable().default('India'),
   text: z.string().max(30_000).default(''),
   adultConfirmed: z.literal(true),
+  pilotConsentConfirmed: z.boolean().optional(),
   attachments: z.array(IncomingAttachmentSchema).max(6).default([]),
 });
 
@@ -123,6 +124,39 @@ function buildSelfHarmBypassCase(params: {
     caseRecord: selfHarmCase,
     knownPiiEntities: { persons: [], exactLocations: [], idNumbers: [] },
   };
+}
+
+function isPropagatableUpstreamError(err: unknown): boolean {
+  const status = extractUpstreamHttpStatus(err);
+  if (status === 429 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return (
+    msg.startsWith('LLM_UNCONFIGURED:') ||
+    /\b429\b|RESOURCE_EXHAUSTED|\b50[234]\b|UNAVAILABLE|DEADLINE_EXCEEDED/i.test(msg)
+  );
+}
+
+function sanitizeAttachmentFailureMessage(err: unknown): string {
+  const status = extractUpstreamHttpStatus(err);
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  if (msg.startsWith('LLM_UNCONFIGURED:')) {
+    return 'The AI analysis service is currently unavailable. Please contact the operator.';
+  }
+  if (status === 429 || /\b429\b|RESOURCE_EXHAUSTED/i.test(msg)) {
+    return 'AI service rate limit or quota reached (429) while reading this file. Please wait a moment and try again.';
+  }
+  if (status === 503 || /\b503\b|UNAVAILABLE/i.test(msg)) {
+    return 'AI analysis service was temporarily busy (503) while reading this file. Please try again shortly.';
+  }
+  if (status === 502 || status === 504 || /\b50[24]\b/i.test(msg)) {
+    return 'AI analysis service encountered a temporary upstream error while reading this file. Please try again.';
+  }
+  if (msg.trim().startsWith('{') && msg.trim().endsWith('}')) {
+    return 'Could not analyze this attachment due to an upstream processing error.';
+  }
+  return msg.slice(0, 260);
 }
 
 export interface PipelineRunResult {
@@ -233,6 +267,7 @@ export async function runPhase1Pipeline(
   const liveTriageReasons = [...liveTriage.reasons];
   const liveSafetyNotices: SafetyNotice[] = [...liveTriage.safetyNotices];
   let textOnlyLaneA: LaneAOutput | null = null;
+  let lastUpstreamAttachmentError: unknown = null;
 
   if (readyAttachments.length === 0) {
     if (!trimmedText) {
@@ -336,8 +371,11 @@ export async function runPhase1Pipeline(
           if ((err as Error).name === 'AbortError' || (err as Error).message.includes('AbortError')) {
             throw err;
           }
+          if (isPropagatableUpstreamError(err)) {
+            lastUpstreamAttachmentError = err;
+          }
           item.attachmentMeta.status = 'FAILED';
-          item.attachmentMeta.error = (err as Error).message;
+          item.attachmentMeta.error = sanitizeAttachmentFailureMessage(err);
         }
         continue;
       }
@@ -369,8 +407,11 @@ export async function runPhase1Pipeline(
         if ((err as Error).name === 'AbortError' || (err as Error).message.includes('AbortError')) {
           throw err;
         }
+        if (isPropagatableUpstreamError(err)) {
+          lastUpstreamAttachmentError = err;
+        }
         item.attachmentMeta.status = 'FAILED';
-        item.attachmentMeta.error = (err as Error).message;
+        item.attachmentMeta.error = sanitizeAttachmentFailureMessage(err);
       } finally {
         // Discard base64 payload from RAM immediately after API call
         item.sanitized = undefined;
@@ -440,6 +481,9 @@ export async function runPhase1Pipeline(
   }
 
   if (laneAResults.length === 0) {
+    if (lastUpstreamAttachmentError) {
+      throw lastUpstreamAttachmentError;
+    }
     throw new Error(
       'EXTRACTION_FAILED: Unable to extract usable information from the provided inputs.'
     );

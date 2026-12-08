@@ -99,7 +99,7 @@ export function isSafePublicHttpsUrl(rawUrl: string): {
   }
 
   const unbracketed = host.replace(/^\[|\]$/g, '');
-  if (net.isIP(unbracketed) !== 0 || isPrivateOrReservedIp(unbracketed) === true && net.isIP(unbracketed) !== 0) {
+  if (net.isIP(unbracketed) !== 0) {
     return { safe: false, reason: 'Blocked IP-literal URL destination.' };
   }
   if (/^\d+$/.test(unbracketed) || /^0x[0-9a-f]+$/i.test(unbracketed)) {
@@ -273,6 +273,21 @@ export async function resolveGroundingRedirect(
         resolvedPublisher: null,
         isOfficialDomain: false,
         error: destSafety.reason ?? 'Unsafe redirect destination.',
+      };
+    }
+
+    // Prevent redirect loops and unresolvable chained Vertex redirects (single-hop policy)
+    if (
+      destSafety.url.toString() === safeCheck.url.toString() ||
+      destSafety.url.toString().startsWith(VERTEX_REDIRECT_PREFIX) ||
+      destSafety.url.hostname.toLowerCase() === safeCheck.url.hostname.toLowerCase()
+    ) {
+      return {
+        resolved: false,
+        canonicalUrl: null,
+        resolvedPublisher: null,
+        isOfficialDomain: false,
+        error: 'Blocked redirect loop or chained redirect back to redirect host.',
       };
     }
 

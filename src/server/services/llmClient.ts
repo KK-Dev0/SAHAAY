@@ -131,15 +131,149 @@ function isAbortError(err: unknown, signal?: AbortSignal): boolean {
   return name === 'AbortError' || /AbortError|This operation was aborted/i.test(msg);
 }
 
-function isTransientRetryableError(err: unknown, signal?: AbortSignal): boolean {
+/**
+ * Extracts a numeric HTTP status code from SDK / fetch / provider error objects
+ * without exposing or logging raw error bodies.
+ */
+export function extractUpstreamHttpStatus(err: unknown): number | null {
+  if (!err || typeof err !== 'object') return null;
+  const obj = err as {
+    status?: unknown;
+    statusCode?: unknown;
+    response?: { status?: unknown };
+    message?: unknown;
+  };
+  for (const candidate of [obj.status, obj.statusCode, obj.response?.status]) {
+    if (typeof candidate === 'number' && Number.isInteger(candidate) && candidate >= 100 && candidate <= 599) {
+      return candidate;
+    }
+  }
+  const msg = typeof obj.message === 'string' ? obj.message : '';
+  if (msg.startsWith('{') && msg.endsWith('}')) {
+    try {
+      const parsed = JSON.parse(msg) as { error?: { code?: unknown } };
+      const code = parsed?.error?.code;
+      if (typeof code === 'number' && Number.isInteger(code) && code >= 100 && code <= 599) {
+        return code;
+      }
+    } catch {
+      // Ignore malformed JSON
+    }
+  }
+  return null;
+}
+
+function readHeaderValue(headers: unknown, name: string): string | null {
+  if (!headers || typeof headers !== 'object') return null;
+  if ('get' in headers && typeof (headers as { get?: unknown }).get === 'function') {
+    const val = (headers as { get: (k: string) => unknown }).get(name);
+    return typeof val === 'string' && val.trim() ? val.trim() : null;
+  }
+  const lower = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers as Record<string, unknown>)) {
+    if (k.toLowerCase() === lower && typeof v === 'string' && v.trim()) {
+      return v.trim();
+    }
+  }
+  return null;
+}
+
+/**
+ * Parses Retry-After HTTP headers (seconds or HTTP-date) or Google RPC
+ * RetryInfo `retryDelay` (e.g. "2s" / "1.5s") into milliseconds.
+ */
+export function parseRetryAfterMs(err: unknown, nowMs: number = Date.now()): number | null {
+  if (!err || typeof err !== 'object') return null;
+  const obj = err as {
+    headers?: unknown;
+    response?: { headers?: unknown };
+    retryAfterMs?: unknown;
+    message?: unknown;
+  };
+  if (typeof obj.retryAfterMs === 'number' && Number.isFinite(obj.retryAfterMs) && obj.retryAfterMs > 0) {
+    return Math.round(obj.retryAfterMs);
+  }
+  const rawHeader =
+    readHeaderValue(obj.headers, 'retry-after') ??
+    readHeaderValue(obj.response?.headers, 'retry-after');
+  if (rawHeader) {
+    if (/^\d+(?:\.\d+)?$/.test(rawHeader)) {
+      const sec = Number(rawHeader);
+      if (Number.isFinite(sec) && sec > 0) {
+        return Math.round(sec * 1000);
+      }
+    }
+    const dateMs = Date.parse(rawHeader);
+    if (Number.isFinite(dateMs) && dateMs > nowMs) {
+      return Math.round(dateMs - nowMs);
+    }
+  }
+  const msg = typeof obj.message === 'string' ? obj.message : '';
+  const rpcDelayMatch = msg.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/i);
+  if (rpcDelayMatch) {
+    const sec = Number(rpcDelayMatch[1]);
+    if (Number.isFinite(sec) && sec > 0) {
+      return Math.round(sec * 1000);
+    }
+  }
+  const proseDelayMatch = msg.match(/\bretry\s+in\s+(\d+(?:\.\d+)?)s\b/i);
+  if (proseDelayMatch) {
+    const sec = Number(proseDelayMatch[1]);
+    if (Number.isFinite(sec) && sec > 0) {
+      return Math.round(sec * 1000);
+    }
+  }
+  return null;
+}
+
+function isHardQuotaOrBilling429(msg: string): boolean {
+  return /limit:\s*0\b|PerDay|daily\s*quota|plan\s+and\s+billing|billing\s+details|free[_\s-]*tier.*limit:\s*0/i.test(
+    msg
+  );
+}
+
+function isTransientRetryableError(
+  err: unknown,
+  signal: AbortSignal | undefined,
+  options: { retryOn429: boolean; maxBackoffMs: number; retryAfterMs: number | null }
+): boolean {
   if (isAbortError(err, signal)) return false;
+  const status = extractUpstreamHttpStatus(err);
   const msg = err instanceof Error ? err.message : String(err ?? '');
+
+  // Never retry authentication, authorization, or malformed request 4xx errors
   if (
-    /\b4\d{2}\b|RESOURCE_EXHAUSTED|INVALID_ARGUMENT|UNAUTHENTICATED|PERMISSION_DENIED/i.test(msg)
+    status === 400 ||
+    status === 401 ||
+    status === 403 ||
+    status === 404 ||
+    status === 422 ||
+    /INVALID_ARGUMENT|UNAUTHENTICATED|PERMISSION_DENIED|FAILED_PRECONDITION|NOT_FOUND/i.test(msg)
   ) {
     return false;
   }
-  return /\b503\b|UNAVAILABLE|ECONNRESET|ETIMEDOUT|fetch failed/i.test(msg);
+
+  // Transient 429 rate limits: retry ONLY when explicitly allowed, NOT a hard limit:0 / daily / billing quota,
+  // and any requested Retry-After delay fits within the bounded maxBackoffMs window.
+  if (status === 429 || /\b429\b|RESOURCE_EXHAUSTED/i.test(msg)) {
+    if (!options.retryOn429) return false;
+    if (isHardQuotaOrBilling429(msg)) return false;
+    if (options.retryAfterMs !== null && options.retryAfterMs > options.maxBackoffMs) {
+      return false;
+    }
+    return true;
+  }
+
+  // Other unknown 4xx client errors are not retryable
+  if ((status !== null && status >= 400 && status < 500) || /\b4\d{2}\b/.test(msg)) {
+    return false;
+  }
+
+  if (status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+
+  return /\b50[234]\b|UNAVAILABLE|DEADLINE_EXCEEDED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|fetch failed/i.test(msg);
 }
 
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
@@ -163,6 +297,7 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
 export interface LlmErrorDiagnostics {
   model: string | null;
   attempts: number | null;
+  retryAfterSec?: number | null;
 }
 
 const llmErrorDiagnostics = new WeakMap<object, LlmErrorDiagnostics>();
@@ -172,35 +307,80 @@ export function getLlmErrorDiagnostics(err: unknown): LlmErrorDiagnostics {
     const found = llmErrorDiagnostics.get(err);
     if (found) return found;
   }
-  return { model: null, attempts: null };
+  return { model: null, attempts: null, retryAfterSec: null };
+}
+
+export interface TransientRetryOptions {
+  signal?: AbortSignal;
+  backoffMs?: number;
+  maxAttempts?: number;
+  maxBackoffMs?: number;
+  jitterRatio?: number;
+  retryOn429?: boolean;
+  model?: string;
+  random?: () => number;
 }
 
 /**
- * Bounded 1-retry helper strictly for stateless, idempotent generateContent calls
- * on transient upstream 503 UNAVAILABLE or temporary network reset errors.
- * Never retries 4xx, 429 quota limits, or aborted/cancelled requests, and cancels
- * its backoff timer immediately if signal aborts.
+ * Bounded exponential-backoff retry helper with jitter and Retry-After support,
+ * strictly for stateless, idempotent generateContent calls on transient upstream
+ * 502/503/504/network failures and short-window transient 429 rate limits.
+ * Never retries non-429 4xx errors, hard zero-quota/billing 429s, or aborted requests,
+ * and cancels its backoff timer immediately if signal aborts.
  */
 export async function withTransientRetry<T>(
   operation: () => Promise<T>,
-  options: { signal?: AbortSignal; backoffMs?: number; model?: string } = {}
+  options: TransientRetryOptions = {}
 ): Promise<T> {
-  const { signal, backoffMs = 1500, model } = options;
-  for (let attempt = 1; attempt <= 2; attempt++) {
+  const {
+    signal,
+    backoffMs = 1000,
+    maxAttempts = 2,
+    maxBackoffMs = 6000,
+    jitterRatio = 0.25,
+    retryOn429 = false,
+    model,
+    random = Math.random,
+  } = options;
+  const boundedAttempts = Math.max(1, Math.min(4, Math.floor(maxAttempts)));
+  const boundedJitter = Math.max(0, Math.min(0.5, jitterRatio));
+
+  for (let attempt = 1; attempt <= boundedAttempts; attempt++) {
     if (signal?.aborted) {
       throw new DOMException('Request cancelled.', 'AbortError');
     }
     try {
       return await operation();
     } catch (err) {
-      if (attempt === 1 && isTransientRetryableError(err, signal)) {
-        await sleepAbortable(backoffMs, signal);
+      const retryAfterMs = parseRetryAfterMs(err);
+      const canRetry =
+        attempt < boundedAttempts &&
+        isTransientRetryableError(err, signal, {
+          retryOn429,
+          maxBackoffMs,
+          retryAfterMs,
+        });
+
+      if (canRetry) {
+        const expDelayMs = Math.min(maxBackoffMs, Math.max(0, backoffMs) * 2 ** (attempt - 1));
+        const jitterMs = Math.round(expDelayMs * boundedJitter * Math.max(0, Math.min(1, random())));
+        const computedDelayMs =
+          retryAfterMs !== null
+            ? Math.min(maxBackoffMs, Math.max(expDelayMs, retryAfterMs))
+            : Math.min(maxBackoffMs, expDelayMs + jitterMs);
+        await sleepAbortable(computedDelayMs, signal);
         continue;
       }
+
       if (err && typeof err === 'object') {
+        const retryAfterSec =
+          retryAfterMs !== null && retryAfterMs > 0
+            ? Math.max(1, Math.min(120, Math.ceil(retryAfterMs / 1000)))
+            : null;
         llmErrorDiagnostics.set(err, {
           model: model ?? null,
           attempts: attempt,
+          retryAfterSec,
         });
       }
       throw err;
@@ -209,25 +389,94 @@ export async function withTransientRetry<T>(
   throw new Error('UPSTREAM_RETRY_EXHAUSTED');
 }
 
+export function isProviderAvailabilityError(err: unknown, signal?: AbortSignal): boolean {
+  if (isAbortError(err, signal)) return false;
+  const status = extractUpstreamHttpStatus(err);
+  if (status === 502 || status === 503 || status === 504) return true;
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /\b50[234]\b|UNAVAILABLE|DEADLINE_EXCEEDED/i.test(msg);
+}
+
 export class GeminiLlmClient implements LlmClient {
   public readonly mode = 'LIVE' as const;
   private readonly ai: GoogleGenAI;
   private readonly modelFast: string;
   private readonly modelStrong: string;
+  private readonly modelFallback: string | null;
+  private readonly retryBackoffMs: number;
   private readonly laneAJsonSchema: unknown;
   private readonly sttJsonSchema: unknown;
   private readonly recomputeJsonSchema: unknown;
 
-  constructor(options: { apiKey: string; modelFast: string; modelStrong: string }) {
-    this.ai = new GoogleGenAI({
-      apiKey: options.apiKey,
-      httpOptions: { timeout: 30_000 },
-    });
+  constructor(options: {
+    apiKey: string;
+    modelFast: string;
+    modelStrong: string;
+    modelFallback?: string | null;
+    retryBackoffMs?: number;
+    aiClient?: GoogleGenAI;
+  }) {
+    this.ai =
+      options.aiClient ??
+      new GoogleGenAI({
+        apiKey: options.apiKey,
+        httpOptions: { timeout: 30_000 },
+      });
     this.modelFast = options.modelFast;
     this.modelStrong = options.modelStrong;
+    this.modelFallback = options.modelFallback?.trim() || null;
+    this.retryBackoffMs = options.retryBackoffMs ?? 1000;
     this.laneAJsonSchema = z.toJSONSchema(LaneAOutputSchema);
     this.sttJsonSchema = z.toJSONSchema(AudioSttOutputSchema);
     this.recomputeJsonSchema = z.toJSONSchema(IncrementalRecomputeOutputSchema);
+  }
+
+  private async generateWithResilience<T>(
+    primaryModel: string,
+    callModel: (model: string) => Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    try {
+      return await withTransientRetry(() => callModel(primaryModel), {
+        signal,
+        model: primaryModel,
+        maxAttempts: 3,
+        backoffMs: this.retryBackoffMs,
+        maxBackoffMs: 6000,
+        jitterRatio: 0.25,
+        retryOn429: true,
+      });
+    } catch (primaryErr) {
+      if (
+        this.modelFallback &&
+        this.modelFallback !== primaryModel &&
+        isProviderAvailabilityError(primaryErr, signal)
+      ) {
+        const primaryAttempts = getLlmErrorDiagnostics(primaryErr).attempts ?? 1;
+        try {
+          return await withTransientRetry(() => callModel(this.modelFallback!), {
+            signal,
+            model: this.modelFallback,
+            maxAttempts: 1,
+            backoffMs: this.retryBackoffMs,
+            maxBackoffMs: 6000,
+            jitterRatio: 0,
+            retryOn429: false,
+          });
+        } catch (fallbackErr) {
+          if (fallbackErr && typeof fallbackErr === 'object') {
+            const existing = getLlmErrorDiagnostics(fallbackErr);
+            llmErrorDiagnostics.set(fallbackErr, {
+              model: this.modelFallback,
+              attempts: primaryAttempts + (existing.attempts ?? 1),
+              retryAfterSec: existing.retryAfterSec ?? null,
+            });
+          }
+          throw fallbackErr;
+        }
+      }
+      throw primaryErr;
+    }
   }
 
   public async listAvailableModels(): Promise<Set<string>> {
@@ -254,10 +503,11 @@ export class GeminiLlmClient implements LlmClient {
       .filter(Boolean)
       .join('\n');
 
-    const response = await withTransientRetry(
-      () =>
+    const response = await this.generateWithResilience(
+      this.modelFast,
+      (model) =>
         this.ai.models.generateContent({
-          model: this.modelFast,
+          model,
           contents: [
             {
               inlineData: {
@@ -275,7 +525,7 @@ export class GeminiLlmClient implements LlmClient {
             abortSignal: signal,
           },
         }),
-      { signal, model: this.modelFast }
+      signal
     );
 
     const parsed = stripJsonFences(response.text ?? '');
@@ -299,10 +549,11 @@ export class GeminiLlmClient implements LlmClient {
     }
     contents.push(prompt);
 
-    const model = request.attachment ? this.modelStrong : this.modelFast;
+    const primaryModel = request.attachment ? this.modelStrong : this.modelFast;
 
-    const response = await withTransientRetry(
-      () =>
+    const response = await this.generateWithResilience(
+      primaryModel,
+      (model) =>
         this.ai.models.generateContent({
           model,
           contents,
@@ -314,7 +565,7 @@ export class GeminiLlmClient implements LlmClient {
             abortSignal: signal,
           },
         }),
-      { signal, model }
+      signal
     );
 
     const rawText = response.text ?? '';
@@ -334,10 +585,11 @@ export class GeminiLlmClient implements LlmClient {
       `Recompute ONLY the affected downstream summary, chronological timeline, remaining contradictions, local proposedActions (using only copy_text, download_summary, print_summary, prepare_draft), and a concise "changeSummary" sentence explaining what changed.`,
     ].join('\n\n');
 
-    const response = await withTransientRetry(
-      () =>
+    const response = await this.generateWithResilience(
+      this.modelFast,
+      (model) =>
         this.ai.models.generateContent({
-          model: this.modelFast,
+          model,
           contents: prompt,
           config: {
             systemInstruction: LANE_A_SYSTEM_INSTRUCTION,
@@ -347,7 +599,7 @@ export class GeminiLlmClient implements LlmClient {
             abortSignal: signal,
           },
         }),
-      { signal, model: this.modelFast }
+      signal
     );
 
     const parsed = stripJsonFences(response.text ?? '');

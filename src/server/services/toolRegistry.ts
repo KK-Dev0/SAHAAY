@@ -72,7 +72,7 @@ export function buildSummaryText(
     } else {
       for (const f of caseRecord.facts) {
         lines.push(
-          `- **${f.label}:** ${applyRedact(f.value)} (${f.sourceType}${
+          `- **${applyRedact(f.label)}:** ${applyRedact(f.value)} (${f.sourceType}${
             f.sourcePage ? ` p.${f.sourcePage}` : ''
           }, ${f.uncertainty})`
         );
@@ -121,7 +121,7 @@ export function buildSummaryText(
     lines.push('');
     lines.push(`DOCUMENTED FACTS:`);
     for (const f of caseRecord.facts) {
-      lines.push(`- ${f.label}: ${applyRedact(f.value)} [${f.sourceType}, ${f.uncertainty}]`);
+      lines.push(`- ${applyRedact(f.label)}: ${applyRedact(f.value)} [${f.sourceType}, ${f.uncertainty}]`);
     }
     lines.push('');
     lines.push(`ACTION PLAN:`);
@@ -133,8 +133,25 @@ export function buildSummaryText(
   return lines.join('\n');
 }
 
+const MAX_AUDIT_LOG_ENTRIES = 500;
+
 export class ToolRegistry {
   private readonly auditLog: AuditLogEntry[] = [];
+
+  private recordAudit(entry: AuditLogEntry): void {
+    if (this.auditLog.length >= MAX_AUDIT_LOG_ENTRIES) {
+      this.auditLog.shift();
+    }
+    this.auditLog.push(entry);
+  }
+
+  public purgeCaseAudit(caseId: string): void {
+    for (let i = this.auditLog.length - 1; i >= 0; i--) {
+      if (this.auditLog[i].caseId === caseId) {
+        this.auditLog.splice(i, 1);
+      }
+    }
+  }
 
   public getAuditLog(): readonly AuditLogEntry[] {
     return this.auditLog;
@@ -156,7 +173,7 @@ export class ToolRegistry {
     | { ok: false; statusCode: number; error: string } {
     const parsed = ToolExecuteRequestSchema.safeParse(rawInput);
     if (!parsed.success) {
-      this.auditLog.push({
+      this.recordAudit({
         timestamp: new Date().toISOString(),
         event: 'TOOL_BLOCKED',
         caseId: caseRecord.caseId,
@@ -182,7 +199,7 @@ export class ToolRegistry {
       userConfirmedOpen,
     } = parsed.data;
     if (!ALLOWED_TOOLS.has(toolId as ToolId)) {
-      this.auditLog.push({
+      this.recordAudit({
         timestamp: new Date().toISOString(),
         event: 'TOOL_BLOCKED',
         caseId: caseRecord.caseId,
@@ -199,7 +216,7 @@ export class ToolRegistry {
     const validToolId = toolId as ToolId;
     if (validToolId === 'open_official_site') {
       if (!userConfirmedOpen) {
-        this.auditLog.push({
+        this.recordAudit({
           timestamp: new Date().toISOString(),
           event: 'TOOL_BLOCKED',
           caseId: caseRecord.caseId,
@@ -229,7 +246,7 @@ export class ToolRegistry {
         !safety.url ||
         !isOfficialAllowlistHostname(safety.url.hostname)
       ) {
-        this.auditLog.push({
+        this.recordAudit({
           timestamp: new Date().toISOString(),
           event: 'TOOL_BLOCKED',
           caseId: caseRecord.caseId,
@@ -245,7 +262,7 @@ export class ToolRegistry {
         };
       }
 
-      this.auditLog.push({
+      this.recordAudit({
         timestamp: new Date().toISOString(),
         event: 'TOOL_EXECUTED',
         caseId: caseRecord.caseId,
@@ -260,7 +277,7 @@ export class ToolRegistry {
 
     if (validToolId === 'open_phone_link') {
       if (!userConfirmedOpen) {
-        this.auditLog.push({
+        this.recordAudit({
           timestamp: new Date().toISOString(),
           event: 'TOOL_BLOCKED',
           caseId: caseRecord.caseId,
@@ -279,12 +296,12 @@ export class ToolRegistry {
         (h) => h.number.replace(/[\s()]/g, '') === normalizedRequested
       );
       if (!verifiedMatch) {
-        this.auditLog.push({
+        this.recordAudit({
           timestamp: new Date().toISOString(),
           event: 'TOOL_BLOCKED',
           caseId: caseRecord.caseId,
           toolId: validToolId,
-          reason: `Requested phone number "${targetNumber ?? ''}" is not in the static verified helpline config.`,
+          reason: 'Requested phone number is not in the static verified helpline config.',
         });
         return {
           ok: false,
@@ -294,7 +311,7 @@ export class ToolRegistry {
         };
       }
 
-      this.auditLog.push({
+      this.recordAudit({
         timestamp: new Date().toISOString(),
         event: 'TOOL_EXECUTED',
         caseId: caseRecord.caseId,
@@ -307,7 +324,7 @@ export class ToolRegistry {
       };
     }
 
-    this.auditLog.push({
+    this.recordAudit({
       timestamp: new Date().toISOString(),
       event: 'TOOL_EXECUTED',
       caseId: caseRecord.caseId,

@@ -128,7 +128,13 @@ async function runDownstreamRefresh(
         [updatedCase.summary]
       )
     );
-  } catch {
+  } catch (err) {
+    if (
+      signal?.aborted ||
+      (err && typeof err === 'object' && 'name' in err && (err as { name?: unknown }).name === 'AbortError')
+    ) {
+      throw err;
+    }
     // Deterministic fallback when LLM incremental refresh fails or is rate-limited:
     // Mark downstream actions/evidence stale cleanly without losing the user's edit.
     return CaseSchema.parse(

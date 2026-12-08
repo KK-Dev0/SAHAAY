@@ -1,31 +1,23 @@
 import { CaseSchema, SCHEMA_VERSION, type CaseRecord } from './schemas.js';
 import { getStaticEmergencyGuidance } from './emergencyGuidance.js';
 import type { KnownPiiEntities } from './piiScrubber.js';
+import {
+  REPLAY_DEMO_IDS,
+  REPLAY_DEMO_META,
+  type ReplayDemoId,
+  type ReplayDemoMetadata,
+} from './replayDemoMeta.js';
 
-export const REPLAY_DEMO_IDS = ['civic', 'healthcare', 'emergency'] as const;
-export type ReplayDemoId = (typeof REPLAY_DEMO_IDS)[number];
+export { REPLAY_DEMO_IDS, type ReplayDemoId };
 
-export interface ReplayDemoDefinition {
-  id: ReplayDemoId;
-  title: string;
-  buttonLabel: string;
-  summaryNote: string;
-  simulatedNotice: string;
+export interface ReplayDemoDefinition extends ReplayDemoMetadata {
   knownPiiEntities: KnownPiiEntities;
   buildCaseRecord: () => CaseRecord;
 }
 
-const SIMULATED_NOTICE =
-  'REPLAY MODE (SIMULATED SYNTHETIC DATA): Loaded a deterministic synthetic demonstration case. No live Gemini API or live Google Search call was performed.';
-
 export const REPLAY_DEMOS: Record<ReplayDemoId, ReplayDemoDefinition> = {
   civic: {
-    id: 'civic',
-    title: 'Demo 1: Civic Notice (Conflicting Dates, Isolated Corrupt Attachment & Draft Reply)',
-    buttonLabel: 'Replay Demo 1: Civic Notice',
-    summaryNote:
-      'Synthetic GST/civic notice with conflicting deadlines, one isolated unreadable/corrupt sibling file, explicit Lane B query preview (unverified offline), and local draft reply.',
-    simulatedNotice: SIMULATED_NOTICE,
+    ...REPLAY_DEMO_META.civic,
     knownPiiEntities: {
       persons: ['Aarav Deshmukh'],
       exactLocations: ['Flat 12B, Synthetic Residency, Pune'],
@@ -267,12 +259,7 @@ export const REPLAY_DEMOS: Record<ReplayDemoId, ReplayDemoDefinition> = {
   },
 
   healthcare: {
-    id: 'healthcare',
-    title: 'Demo 2: Healthcare Navigation (3-Section Summary, Duplicate Lab Check & No-Diagnosis Guardrail)',
-    buttonLabel: 'Replay Demo 2: Healthcare Navigation',
-    summaryNote:
-      'Synthetic HbA1c lab report demonstrating strict DOCUMENTED FACTS / POSSIBLE INTERPRETATIONS / NEEDS PROFESSIONAL REVIEW separation, duplicate report flagging, and zero diagnosis or patient Lane B searches.',
-    simulatedNotice: SIMULATED_NOTICE,
+    ...REPLAY_DEMO_META.healthcare,
     knownPiiEntities: {
       persons: ['Kavita Kulkarni'],
       exactLocations: [],
@@ -453,12 +440,7 @@ export const REPLAY_DEMOS: Record<ReplayDemoId, ReplayDemoDefinition> = {
   },
 
   emergency: {
-    id: 'emergency',
-    title: 'Demo 3: Emergency & Flood Assistance (Deterministic Floor, Static Steps & Verified tel:)',
-    buttonLabel: 'Replay Demo 3: Emergency & Flood',
-    summaryNote:
-      'Synthetic rising floodwater emergency showing deterministic POTENTIAL_IMMEDIATE_DANGER safety floor, explicit location confirmation prompt (never inferred from photos), static reviewed flood steps, and tap-only verified helplines.',
-    simulatedNotice: SIMULATED_NOTICE,
+    ...REPLAY_DEMO_META.emergency,
     knownPiiEntities: {
       persons: ['Suman Chatterjee'],
       exactLocations: [],

@@ -512,6 +512,15 @@ export const CapabilitiesSchema = z.object({
     maxBase64RequestBytes: z.number().int().positive(),
   }),
   verifiedHelplines: z.array(HelplineEntrySchema),
+  pilotScope: z
+    .object({
+      enabled: z.boolean(),
+      inviteRequired: z.boolean(),
+      allowedLanguages: z.array(LanguageCodeSchema),
+      allowedDomains: z.array(DomainSchema),
+      excludedDomains: z.array(DomainSchema),
+    })
+    .optional(),
 });
 export type Capabilities = z.infer<typeof CapabilitiesSchema>;
 

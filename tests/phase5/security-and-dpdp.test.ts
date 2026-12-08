@@ -604,7 +604,10 @@ describe('Phase 5 — Security QA & DPDP Controls', () => {
   // 5. Cross-session isolation, security headers, rate limits, RAM cap & TTL
   // ---------------------------------------------------------------------------
   it('enforces cross-session 403 isolation across all case endpoints and sets strict cookies & security headers', async () => {
-    const ctx = createApp({ config: makeTestConfig(), llmClient: new MockLlmClient() });
+    const ctx = createApp({
+      config: makeTestConfig({ trustProxy: 1 }),
+      llmClient: new MockLlmClient(),
+    });
     contexts.push(ctx);
 
     const agentA = request.agent(ctx.app);
@@ -773,7 +776,7 @@ describe('Phase 5 — Security QA & DPDP Controls', () => {
       };
     });
 
-    const ctx = createApp({ config: makeTestConfig(), llmClient: trackingLlm });
+    const ctx = createApp({ config: makeTestConfig({ trustProxy: 1 }), llmClient: trackingLlm });
     contexts.push(ctx);
     const agent = request.agent(ctx.app);
 

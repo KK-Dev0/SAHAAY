@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Capabilities, CaseRecord, LanguageCode } from '../shared/schemas.js';
 import { UI_STRINGS } from '../shared/i18n.js';
-import { REPLAY_DEMOS, type ReplayDemoId } from '../shared/replayDemos.js';
+import { REPLAY_DEMO_META, type ReplayDemoId } from '../shared/replayDemoMeta.js';
 import { evaluateDeterministicTriage } from '../shared/triage.js';
 import { SafetyBanner } from './components/SafetyBanner.js';
 import { VoiceRecorder, type VoiceRecorderHandle } from './components/VoiceRecorder.js';
@@ -121,8 +121,8 @@ const createSyntheticCase = (): CaseRecord => {
 const DEFAULT_CAPABILITIES: Capabilities = {
   phase: 4,
   llmMode: 'LIVE',
-  modelFast: 'gemini-4-hydrogen',
-  modelStrong: 'gemini-4-hydrogen',
+  modelFast: 'gemini-3.5-flash-lite',
+  modelStrong: 'gemini-3.5-flash-lite',
   groundingAvailable: false,
   featureFlags: {
     voiceEnabled: true,
@@ -243,6 +243,8 @@ export const App: React.FC = () => {
   const [text, setText] = useState('');
   const [files, setFiles] = useState<PreparedFile[]>([]);
   const [adultConfirmed, setAdultConfirmed] = useState(false);
+  const [pilotConsentConfirmed, setPilotConsentConfirmed] = useState(false);
+  const [pilotInviteCode, setPilotInviteCode] = useState('');
   const [largeFont, setLargeFont] = useState(false);
   const [plainLanguage, setPlainLanguage] = useState(true);
 
@@ -265,7 +267,7 @@ export const App: React.FC = () => {
   const [isLoadingReplay, setIsLoadingReplay] = useState(false);
   const [draftEdits, setDraftEdits] = useState<Record<string, string>>({});
   const [grievanceContact, setGrievanceContact] = useState(
-    'Operator Grievance Desk (configure GRIEVANCE_CONTACT before public launch)'
+    'Operator Grievance Desk (not yet configured for public launch)'
   );
 
   const abortRef = useRef<AbortController | null>(null);
@@ -291,6 +293,7 @@ export const App: React.FC = () => {
       setMobileDrawerOpen(false);
       setActiveTab((prev) => {
         if (prev === nextTab) return prev;
+        setErrorMsg(null);
         shouldMoveFocusRef.current = true;
         if (pushHistory && typeof window !== 'undefined' && window.history?.pushState) {
           try {
@@ -432,7 +435,12 @@ export const App: React.FC = () => {
     fetch('/api/capabilities', { credentials: 'include' })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (active && data) setCapabilities(data);
+        if (active && data) {
+          setCapabilities(data);
+          if (data?.pilotScope?.enabled) {
+            setSelectedLanguage('en-IN');
+          }
+        }
       })
       .catch(() => {
         // Keep safe defaults if offline during test mount
@@ -508,6 +516,17 @@ export const App: React.FC = () => {
       setErrorMsg('Please confirm that you are 18 years or older before submitting.');
       return;
     }
+    const isPilotActive = Boolean(capabilities.pilotScope?.enabled);
+    if (isPilotActive && !pilotInviteCode.trim()) {
+      setErrorMsg('Please enter your pilot invitation code before submitting.');
+      return;
+    }
+    if (isPilotActive && !pilotConsentConfirmed) {
+      setErrorMsg(
+        'Please confirm your controlled-pilot consent (English civic notices only; excludes healthcare and emergencies).'
+      );
+      return;
+    }
     if (!text.trim() && files.length === 0) {
       setErrorMsg('Please describe what is happening or attach an image or PDF.');
       return;
@@ -524,16 +543,21 @@ export const App: React.FC = () => {
     }, 1200);
 
     try {
+      const requestHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (isPilotActive && pilotInviteCode.trim()) {
+        requestHeaders['X-Pilot-Invite-Code'] = pilotInviteCode.trim();
+      }
       const response = await fetch('/api/cases/analyze', {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: requestHeaders,
         signal: controller.signal,
         body: JSON.stringify({
           selectedLanguage,
           jurisdiction: jurisdiction.trim() || 'India',
           text,
           adultConfirmed: true,
+          ...(isPilotActive ? { pilotConsentConfirmed: true } : {}),
           attachments: files.map((f) => ({
             filename: f.filename,
             declaredMime: f.declaredMime,
@@ -543,16 +567,28 @@ export const App: React.FC = () => {
         }),
       });
 
-      const body = (await response.json()) as {
+      const body = (await response.json().catch(() => ({}))) as {
         caseRecord?: CaseRecord;
         grievanceContact?: string;
         error?: string;
       };
 
       if (!response.ok || !body.caseRecord) {
-        setErrorMsg(
-          body.error || 'Could not process your request. Your draft has been preserved.'
-        );
+        const retryAfterRaw = response.headers?.get?.('retry-after');
+        const retryAfterNum = retryAfterRaw && /^\d+$/.test(retryAfterRaw.trim()) ? Number(retryAfterRaw.trim()) : null;
+        const retryHint =
+          retryAfterNum && retryAfterNum > 0 && retryAfterNum <= 120
+            ? ` Try again in about ${retryAfterNum}s.`
+            : '';
+        const fallbackMessage =
+          response.status === 503
+            ? `The AI analysis service is temporarily busy (503). Your draft and files have been preserved.${retryHint}`
+            : response.status === 429
+              ? `Gemini API rate limit or quota reached (429). Your draft and files have been preserved.${retryHint}`
+              : response.status === 504
+                ? 'The analysis timed out before finishing. Your draft and files have been preserved.'
+                : 'Could not process your request. Your draft has been preserved.';
+        setErrorMsg(body.error ? `${body.error}${retryHint}` : fallbackMessage);
         return;
       }
 
@@ -613,13 +649,34 @@ export const App: React.FC = () => {
       userConfirmedOpen?: boolean;
     }) => {
       if (!caseRecord) return { ok: false, error: 'No active case.' };
-      const res = await fetch(`/api/cases/${caseRecord.caseId}/tools/execute`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      return res.json();
+      try {
+        const res = await fetch(`/api/cases/${caseRecord.caseId}/tools/execute`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          content?: string;
+          filename?: string;
+          mimeType?: string;
+          error?: string;
+        };
+        if (!res.ok) {
+          return {
+            ok: false,
+            error:
+              data.error ||
+              (res.status === 404
+                ? 'Session expired or case not found. Start a new case or reload a Replay Demo.'
+                : 'Could not complete this action. Please try again.'),
+          };
+        }
+        return { ok: Boolean(data.ok), ...data };
+      } catch {
+        return { ok: false, error: 'Network or server error while completing this action.' };
+      }
     },
     [caseRecord]
   );
@@ -659,18 +716,30 @@ export const App: React.FC = () => {
     async (subPath: string, payload: unknown) => {
       if (!caseRecord) return;
       setErrorMsg(null);
-      const res = await fetch(`/api/cases/${caseRecord.caseId}${subPath}`, {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = (await res.json()) as { caseRecord?: CaseRecord; error?: string };
-      if (!res.ok || !data.caseRecord) {
-        setErrorMsg(data.error || 'Could not update case.');
-        return;
+      try {
+        const res = await fetch(`/api/cases/${caseRecord.caseId}${subPath}`, {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          caseRecord?: CaseRecord;
+          error?: string;
+        };
+        if (!res.ok || !data.caseRecord) {
+          setErrorMsg(
+            data.error ||
+              (res.status === 404
+                ? 'Session expired or case not found. Please start a new case or reload a Replay Demo.'
+                : 'Could not update case. Please try again.')
+          );
+          return;
+        }
+        setCaseRecord(data.caseRecord);
+      } catch {
+        setErrorMsg('Network or server error while saving your update. Please try again.');
       }
-      setCaseRecord(data.caseRecord);
     },
     [caseRecord]
   );
@@ -710,6 +779,8 @@ export const App: React.FC = () => {
         // Ignore storage restrictions
       }
       setAdultConfirmed(false);
+      setPilotConsentConfirmed(false);
+      setPilotInviteCode('');
       setErrorMsg(null);
       setSessionNotice('All session data has been deleted from server memory and this page.');
       navigateToTab('COMPOSER');
@@ -721,10 +792,14 @@ export const App: React.FC = () => {
     setSessionNotice(null);
     setIsLoadingReplay(true);
     try {
+      const replayHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (capabilities.pilotScope?.enabled && pilotInviteCode.trim()) {
+        replayHeaders['X-Pilot-Invite-Code'] = pilotInviteCode.trim();
+      }
       const resp = await fetch(`/api/demos/replay/${demoId}`, {
         method: 'POST',
         credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
+        headers: replayHeaders,
         body: '{}',
       });
       const data = (await resp.json().catch(() => ({}))) as {
@@ -738,7 +813,7 @@ export const App: React.FC = () => {
         return;
       }
       setCaseRecord(data.caseRecord);
-      setReplayBanner(data.simulatedNotice || REPLAY_DEMOS[demoId].simulatedNotice);
+      setReplayBanner(data.simulatedNotice || REPLAY_DEMO_META[demoId].simulatedNotice);
       if (data.grievanceContact) setGrievanceContact(data.grievanceContact);
       navigateToTab('UNDERSTANDING');
     } catch {
@@ -987,34 +1062,38 @@ export const App: React.FC = () => {
               <div className="rail-group" aria-label="Modes and safety shortcuts">
                 <span className="rail-group-label rail-label-text">Modes &amp; Safety</span>
                 <div className="rail-modes-row">
-                  <button
-                    type="button"
-                    className={`rail-mode-btn${
-                      activeTab === 'UNDERSTANDING' && Boolean(caseRecord?.healthcareSummary)
-                        ? ' rail-mode-btn--active'
-                        : ''
-                    }`}
-                    title="Healthcare Navigation"
-                    disabled={isLoadingReplay || isAnalyzing}
-                    onClick={() => handleModeShortcut('healthcare')}
-                  >
-                    <HealthcareIcon size={18} />
-                    <span className="rail-item-label">Healthcare</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`rail-mode-btn${
-                      activeTab === 'UNDERSTANDING' && Boolean(caseRecord?.emergencyGuidance?.length)
-                        ? ' rail-mode-btn--active'
-                        : ''
-                    }`}
-                    title="Emergency & Disaster"
-                    disabled={isLoadingReplay || isAnalyzing}
-                    onClick={() => handleModeShortcut('emergency')}
-                  >
-                    <EmergencyIcon size={18} />
-                    <span className="rail-item-label">Emergency</span>
-                  </button>
+                  {capabilities.featureFlags.healthcareModuleEnabled && (
+                    <button
+                      type="button"
+                      className={`rail-mode-btn${
+                        activeTab === 'UNDERSTANDING' && Boolean(caseRecord?.healthcareSummary)
+                          ? ' rail-mode-btn--active'
+                          : ''
+                      }`}
+                      title="Healthcare Navigation"
+                      disabled={isLoadingReplay || isAnalyzing}
+                      onClick={() => handleModeShortcut('healthcare')}
+                    >
+                      <HealthcareIcon size={18} />
+                      <span className="rail-item-label">Healthcare</span>
+                    </button>
+                  )}
+                  {capabilities.featureFlags.emergencyModuleEnabled && (
+                    <button
+                      type="button"
+                      className={`rail-mode-btn${
+                        activeTab === 'UNDERSTANDING' && Boolean(caseRecord?.emergencyGuidance?.length)
+                          ? ' rail-mode-btn--active'
+                          : ''
+                      }`}
+                      title="Emergency & Disaster"
+                      disabled={isLoadingReplay || isAnalyzing}
+                      onClick={() => handleModeShortcut('emergency')}
+                    >
+                      <EmergencyIcon size={18} />
+                      <span className="rail-item-label">Emergency</span>
+                    </button>
+                  )}
                   {import.meta.env.DEV && (
                     <button
                       type="button"
@@ -1084,8 +1163,12 @@ export const App: React.FC = () => {
                   onChange={(e) => setSelectedLanguage(e.target.value as LanguageCode)}
                 >
                   <option value="en-IN">English (en-IN)</option>
-                  <option value="hi-IN">हिन्दी / Hindi (hi-IN)</option>
-                  <option value="bn-IN">বাংলা / Bengali (bn-IN)</option>
+                  {!capabilities.pilotScope?.enabled && (
+                    <>
+                      <option value="hi-IN">हिन्दी / Hindi (hi-IN)</option>
+                      <option value="bn-IN">বাংলা / Bengali (bn-IN)</option>
+                    </>
+                  )}
                 </select>
               </div>
 
@@ -1124,6 +1207,32 @@ export const App: React.FC = () => {
               </div>
             )}
 
+            {errorMsg && activeTab !== 'COMPOSER' && (
+              <div
+                className="banner banner-danger"
+                role="alert"
+                style={{
+                  marginBottom: 16,
+                  maxWidth: 920,
+                  marginInline: 'auto',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 12,
+                }}
+              >
+                <span>{errorMsg}</span>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  aria-label="Dismiss error"
+                  onClick={() => setErrorMsg(null)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+
             <div
               ref={stageFocusRef}
               tabIndex={-1}
@@ -1141,12 +1250,23 @@ export const App: React.FC = () => {
                     {/* Centered Balanced Obsidian Hero + 3 Synthetic Suggestions + Sleek Input Capsule */}
                     <section className="obsidian-hero-stage" aria-labelledby="hero-heading">
                       <div className="hero-header-block">
-                        <p className="hero-descriptor">PUBLIC-INTEREST CASE NAVIGATOR</p>
-                        <h1 id="hero-heading" className="hero-display">
+                        <p className="hero-descriptor" lang={selectedLanguage !== 'en-IN' ? 'en' : undefined}>
+                          PUBLIC-INTEREST CASE NAVIGATOR
+                        </p>
+                        <h1
+                          id="hero-heading"
+                          className="hero-display"
+                          lang={selectedLanguage !== 'en-IN' ? 'en' : undefined}
+                        >
                           <span className="hero-weight-semi">From messy information</span>{' '}
                           <span className="hero-weight-light">to your next safe step.</span>
                         </h1>
-                        <h2 className="hero-v3-subtitle">{strings.headline}</h2>
+                        <h2
+                          className="hero-v3-subtitle"
+                          lang={selectedLanguage !== 'en-IN' ? 'en' : undefined}
+                        >
+                          {strings.headline}
+                        </h2>
                       </div>
 
                       {/* Instant client-side pre-submit safety banner */}
@@ -1163,7 +1283,10 @@ export const App: React.FC = () => {
                         role="group"
                         aria-label="Synthetic sample cases"
                       >
-                        {SYNTHETIC_SUGGESTIONS.map((item) => (
+                        {(capabilities.pilotScope?.enabled
+                          ? SYNTHETIC_SUGGESTIONS.filter((item) => item.id === 'civic')
+                          : SYNTHETIC_SUGGESTIONS
+                        ).map((item) => (
                           <button
                             key={item.id}
                             type="button"
@@ -1440,6 +1563,41 @@ export const App: React.FC = () => {
                         />
                         <span>{strings.adultConfirmLabel}</span>
                       </label>
+
+                      {capabilities.pilotScope?.enabled && (
+                        <div className="banner banner-info" role="status" style={{ marginTop: 12 }}>
+                          <p style={{ margin: '0 0 8px' }}>
+                            <strong>Controlled Pilot Mode (Stage 2A):</strong> Invite-only English
+                            civic &amp; administrative notices. Healthcare, emergencies, financial
+                            decisions, and unreviewed Hindi/Bengali content are excluded.
+                          </p>
+                          <label htmlFor="pilot-invite-code" style={{ display: 'block', marginBottom: 8 }}>
+                            <span>Pilot Invitation Code</span>
+                            <input
+                              id="pilot-invite-code"
+                              type="password"
+                              autoComplete="off"
+                              className="text-input"
+                              placeholder="Enter invitation code from facilitator"
+                              value={pilotInviteCode}
+                              onChange={(e) => setPilotInviteCode(e.target.value)}
+                              style={{ marginTop: 4 }}
+                            />
+                          </label>
+                          <label className="checkbox-label checkbox-label--compact">
+                            <input
+                              type="checkbox"
+                              checked={pilotConsentConfirmed}
+                              onChange={(e) => setPilotConsentConfirmed(e.target.checked)}
+                            />
+                            <span>
+                              I have reviewed the pilot information sheet and confirm my submission
+                              is an English civic/administrative notice (not healthcare or an active
+                              emergency).
+                            </span>
+                          </label>
+                        </div>
+                      )}
                     </section>
 
                     {/* Compact Secondary Section Below the Fold: Voice Controls & Attachment Details */}
@@ -1590,11 +1748,14 @@ export const App: React.FC = () => {
                     </p>
 
                     <div className="replay-list">
-                      {(['civic', 'healthcare', 'emergency'] as const).map((demoId) => (
+                      {(capabilities.pilotScope?.enabled
+                        ? (['civic'] as const)
+                        : (['civic', 'healthcare', 'emergency'] as const)
+                      ).map((demoId) => (
                         <article key={demoId} className="replay-row">
                           <div className="replay-row-info">
                             <span className="replay-row-tag">{DEMO_TAGS[demoId]}</span>
-                            <p className="replay-row-desc">{REPLAY_DEMOS[demoId].summaryNote}</p>
+                            <p className="replay-row-desc">{REPLAY_DEMO_META[demoId].summaryNote}</p>
                           </div>
                           <button
                             type="button"
@@ -1602,7 +1763,7 @@ export const App: React.FC = () => {
                             disabled={isLoadingReplay || isAnalyzing}
                             onClick={() => void handleLoadReplayDemo(demoId)}
                           >
-                            {REPLAY_DEMOS[demoId].buttonLabel}
+                            {REPLAY_DEMO_META[demoId].buttonLabel}
                           </button>
                         </article>
                       ))}
@@ -1622,6 +1783,7 @@ export const App: React.FC = () => {
             healthcareModuleEnabled={capabilities.featureFlags.healthcareModuleEnabled}
             emergencyModuleEnabled={capabilities.featureFlags.emergencyModuleEnabled}
             plainLanguage={plainLanguage}
+            isReplayMode={Boolean(replayBanner)}
             onEditFact={(factId, patch) =>
               handleCasePatch(`/facts/${factId}`, patch)
             }

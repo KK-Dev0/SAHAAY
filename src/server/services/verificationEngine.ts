@@ -58,14 +58,22 @@ function isOutdatedMetadata(
   caseDateIso: string
 ): boolean {
   const caseYear = Number(caseDateIso.slice(0, 4)) || 2026;
-  const checkDateStr = response.updatedAt ?? response.publishedAt ?? null;
-  if (checkDateStr) {
-    const parsedYear = Number(checkDateStr.slice(0, 4));
+  const rawDateStr =
+    typeof response.updatedAt === 'string'
+      ? response.updatedAt
+      : typeof response.publishedAt === 'string'
+        ? response.publishedAt
+        : null;
+  if (rawDateStr) {
+    const parsedYear = Number(rawDateStr.slice(0, 4));
     if (Number.isFinite(parsedYear) && parsedYear > 1990 && parsedYear <= caseYear - 2) {
       return true;
     }
   }
-  const combinedExcerpts = response.supports.map((s) => s.segmentText).join(' ');
+  const safeSupports = Array.isArray(response.supports) ? response.supports : [];
+  const combinedExcerpts = safeSupports
+    .map((s) => (typeof s?.segmentText === 'string' ? s.segmentText : ''))
+    .join(' ');
   if (/\b(?:superseded|repealed|withdrawn|expired\s+(?:circular|rule|scheme))\b/i.test(combinedExcerpts)) {
     return true;
   }
@@ -89,7 +97,34 @@ export async function verifySingleProposal(params: {
   groundingStateHint: GroundingState;
 }> {
   const retrievedAt = new Date().toISOString();
-  const response = await params.groundingClient.searchClaim(params.proposal.query, params.signal);
+  let response: GroundingSearchResponse;
+  try {
+    const raw = await params.groundingClient.searchClaim(params.proposal.query, params.signal);
+    if (!raw || typeof raw !== 'object') {
+      throw new Error('INVALID_GROUNDING_RESPONSE');
+    }
+    response = raw;
+  } catch {
+    const unverified = EvidenceSchema.parse({
+      id: crypto.randomUUID(),
+      claim: params.proposal.claim,
+      factIds: params.proposal.factIds,
+      sourceTitle: 'Live verification was not performed',
+      resolvedPublisher: null,
+      url: null,
+      canonicalUrl: null,
+      publishedAt: null,
+      updatedAt: null,
+      retrievedAt,
+      supportingExcerpt: null,
+      status: 'UNVERIFIED',
+      isOfficialDomain: false,
+      limitations: `Verification provider encountered an unexpected error. ${GENERAL_ELIGIBILITY_NOTE}`,
+      queryUsed: params.proposal.query,
+      stale: false,
+    });
+    return { evidenceItems: [unverified], groundingStateHint: 'FAILED' };
+  }
 
   if (!response.ok) {
     const stateHint: GroundingState =
@@ -111,20 +146,36 @@ export async function verifySingleProposal(params: {
       supportingExcerpt: null,
       status: 'UNVERIFIED',
       isOfficialDomain: false,
-      limitations: `${response.errorMessage || 'Grounding service unavailable.'} ${GENERAL_ELIGIBILITY_NOTE}`,
+      limitations: `${typeof response.errorMessage === 'string' && response.errorMessage.trim() ? response.errorMessage : 'Grounding service unavailable.'} ${GENERAL_ELIGIBILITY_NOTE}`,
       queryUsed: params.proposal.query,
       stale: false,
     });
     return { evidenceItems: [unverified], groundingStateHint: stateHint };
   }
 
+  const safeChunks = Array.isArray(response.chunks) ? response.chunks : [];
+  const safeSupports = Array.isArray(response.supports) ? response.supports : [];
+  const safeQueries = Array.isArray(response.webSearchQueries)
+    ? response.webSearchQueries.filter((q): q is string => typeof q === 'string' && q.trim().length > 0)
+    : [];
+  const safePublishedAt =
+    typeof response.publishedAt === 'string' && response.publishedAt.trim().length > 0
+      ? response.publishedAt.trim()
+      : null;
+  const safeUpdatedAt =
+    typeof response.updatedAt === 'string' && response.updatedAt.trim().length > 0
+      ? response.updatedAt.trim()
+      : null;
+
   // Group excerpts STRICTLY by chunk index cited in groundingSupports (never keyword overlap or prose URLs).
   const chunkExcerptsMap = new Map<number, string[]>();
-  for (const sup of response.supports) {
-    const excerpt = sup.segmentText.trim();
+  for (const sup of safeSupports) {
+    if (!sup || typeof sup !== 'object') continue;
+    const excerpt = typeof sup.segmentText === 'string' ? sup.segmentText.trim() : '';
     if (!excerpt) continue;
-    for (const idx of sup.chunkIndices) {
-      if (idx >= 0 && idx < response.chunks.length) {
+    const indices = Array.isArray(sup.chunkIndices) ? sup.chunkIndices : [];
+    for (const idx of indices) {
+      if (typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && idx < safeChunks.length) {
         const list = chunkExcerptsMap.get(idx) ?? [];
         list.push(excerpt);
         chunkExcerptsMap.set(idx, list);
@@ -141,14 +192,14 @@ export async function verifySingleProposal(params: {
       resolvedPublisher: null,
       url: null,
       canonicalUrl: null,
-      publishedAt: response.publishedAt ?? null,
-      updatedAt: response.updatedAt ?? null,
+      publishedAt: safePublishedAt,
+      updatedAt: safeUpdatedAt,
       retrievedAt,
       supportingExcerpt: null,
       status: 'UNVERIFIED',
       isOfficialDomain: false,
       limitations: `No groundingSupport span linked an authoritative source to this claim. Model prose URLs were discarded. ${GENERAL_ELIGIBILITY_NOTE}`,
-      queryUsed: response.webSearchQueries[0] || params.proposal.query,
+      queryUsed: safeQueries[0] || params.proposal.query,
       stale: false,
     });
     return { evidenceItems: [noSpanEvidence], groundingStateHint: 'AVAILABLE' };
@@ -156,15 +207,38 @@ export async function verifySingleProposal(params: {
 
   const candidates: SupportedChunkCandidate[] = [];
   for (const [chunkIndex, excerpts] of chunkExcerptsMap.entries()) {
-    const chunk = response.chunks[chunkIndex];
+    const chunk = safeChunks[chunkIndex];
+    if (!chunk || typeof chunk.uri !== 'string' || !chunk.uri.trim()) continue;
     const resolution = await resolveGroundingRedirect(chunk.uri, params.redirectDeps);
     candidates.push({
       chunkIndex,
-      title: chunk.title || 'External source',
+      title: typeof chunk.title === 'string' && chunk.title.trim() ? chunk.title.trim() : 'External source',
       uri: chunk.uri,
       excerpts,
       resolution,
     });
+  }
+
+  if (candidates.length === 0) {
+    const noValidChunk = EvidenceSchema.parse({
+      id: crypto.randomUUID(),
+      claim: params.proposal.claim,
+      factIds: params.proposal.factIds,
+      sourceTitle: 'No valid grounded source returned',
+      resolvedPublisher: null,
+      url: null,
+      canonicalUrl: null,
+      publishedAt: safePublishedAt,
+      updatedAt: safeUpdatedAt,
+      retrievedAt,
+      supportingExcerpt: null,
+      status: 'UNVERIFIED',
+      isOfficialDomain: false,
+      limitations: `Grounding metadata contained no usable source URLs. ${GENERAL_ELIGIBILITY_NOTE}`,
+      queryUsed: safeQueries[0] || params.proposal.query,
+      stale: false,
+    });
+    return { evidenceItems: [noValidChunk], groundingStateHint: 'AVAILABLE' };
   }
 
   const distinctNonOfficialDomains = new Set<string>();
@@ -176,7 +250,7 @@ export async function verifySingleProposal(params: {
 
   const hasConflict = detectSourceConflict(candidates);
   const outdated = isOutdatedMetadata(response, params.caseDateIso);
-  const queryUsed = response.webSearchQueries[0] || params.proposal.query;
+  const queryUsed = safeQueries[0] || params.proposal.query;
 
   const evidenceItems: Evidence[] = candidates.map((c) => {
     let status: EvidenceStatus;
@@ -225,8 +299,8 @@ export async function verifySingleProposal(params: {
       resolvedPublisher: c.resolution.resolvedPublisher,
       url: isSafePublicHttpsUrl(c.uri).safe ? c.uri : null,
       canonicalUrl: c.resolution.canonicalUrl,
-      publishedAt: response.publishedAt ?? null,
-      updatedAt: response.updatedAt ?? null,
+      publishedAt: safePublishedAt,
+      updatedAt: safeUpdatedAt,
       retrievedAt,
       supportingExcerpt: c.excerpts.join(' ... '),
       status,
