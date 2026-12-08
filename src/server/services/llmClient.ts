@@ -160,6 +160,21 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+export interface LlmErrorDiagnostics {
+  model: string | null;
+  attempts: number | null;
+}
+
+const llmErrorDiagnostics = new WeakMap<object, LlmErrorDiagnostics>();
+
+export function getLlmErrorDiagnostics(err: unknown): LlmErrorDiagnostics {
+  if (err && typeof err === 'object') {
+    const found = llmErrorDiagnostics.get(err);
+    if (found) return found;
+  }
+  return { model: null, attempts: null };
+}
+
 /**
  * Bounded 1-retry helper strictly for stateless, idempotent generateContent calls
  * on transient upstream 503 UNAVAILABLE or temporary network reset errors.
@@ -168,9 +183,9 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
  */
 export async function withTransientRetry<T>(
   operation: () => Promise<T>,
-  options: { signal?: AbortSignal; backoffMs?: number } = {}
+  options: { signal?: AbortSignal; backoffMs?: number; model?: string } = {}
 ): Promise<T> {
-  const { signal, backoffMs = 1500 } = options;
+  const { signal, backoffMs = 1500, model } = options;
   for (let attempt = 1; attempt <= 2; attempt++) {
     if (signal?.aborted) {
       throw new DOMException('Request cancelled.', 'AbortError');
@@ -181,6 +196,12 @@ export async function withTransientRetry<T>(
       if (attempt === 1 && isTransientRetryableError(err, signal)) {
         await sleepAbortable(backoffMs, signal);
         continue;
+      }
+      if (err && typeof err === 'object') {
+        llmErrorDiagnostics.set(err, {
+          model: model ?? null,
+          attempts: attempt,
+        });
       }
       throw err;
     }
@@ -254,7 +275,7 @@ export class GeminiLlmClient implements LlmClient {
             abortSignal: signal,
           },
         }),
-      { signal }
+      { signal, model: this.modelFast }
     );
 
     const parsed = stripJsonFences(response.text ?? '');
@@ -293,7 +314,7 @@ export class GeminiLlmClient implements LlmClient {
             abortSignal: signal,
           },
         }),
-      { signal }
+      { signal, model }
     );
 
     const rawText = response.text ?? '';
@@ -326,7 +347,7 @@ export class GeminiLlmClient implements LlmClient {
             abortSignal: signal,
           },
         }),
-      { signal }
+      { signal, model: this.modelFast }
     );
 
     const parsed = stripJsonFences(response.text ?? '');
